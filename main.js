@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
-import { buildHilux } from './truck.js';
+import { buildHilux, loadHilux } from './truck.js';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
@@ -55,7 +55,7 @@ const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(58, innerWidth / innerHeight, 0.5, 20000);
 
 const GradeShader = {
-  uniforms: { tDiffuse: { value: null }, uExposure: { value: 1.05 }, uTime: { value: 0 }, uShimmer: { value: 0.35 } },
+  uniforms: { tDiffuse: { value: null }, uExposure: { value: 0.94 }, uTime: { value: 0 }, uShimmer: { value: 0.35 } },
   vertexShader: `varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }`,
   fragmentShader: `
     uniform sampler2D tDiffuse; uniform float uExposure, uTime, uShimmer;
@@ -76,7 +76,7 @@ const GradeShader = {
       vec3 cool = vec3(0.945, 0.985, 1.055);
       c *= mix(cool, warm, smoothstep(0.18, 0.78, l));
       c = mix(vec3(l), c, 1.10);                       // saturation
-      c = clamp((c - 0.5) * 1.06 + 0.5, 0.0, 1.0);     // contrast
+      c = clamp((c - 0.5) * 1.12 + 0.5, 0.0, 1.0);     // contrast
       float vig = smoothstep(1.15, 0.30, length((vUv - 0.5) * vec2(1.05, 1.0)));
       c *= mix(0.72, 1.0, vig);
       c += (hash(vUv * 1024.0) - 0.5) * 0.012;         // grain
@@ -93,8 +93,8 @@ const sunDir = new THREE.Vector3(
 
 const skyUniforms = {
   uSun: { value: sunDir },
-  uZenith: { value: new THREE.Color(0x3f6f9e) },
-  uHorizon: { value: new THREE.Color(0xe3bd93) },
+  uZenith: { value: new THREE.Color(0x2e5c8c) },
+  uHorizon: { value: new THREE.Color(0xecc79b) },
   uGround: { value: new THREE.Color(0xb08a5e) },
   uTime: { value: 0 }
 };
@@ -131,7 +131,7 @@ const sky = new THREE.Mesh(new THREE.SphereGeometry(9000, 40, 24), skyMat);
 sky.frustumCulled = false;
 scene.add(sky);
 
-scene.fog = new THREE.FogExp2(0xd9b98f, 0.00028);
+scene.fog = new THREE.FogExp2(0xdcbe96, 0.00024);
 
 const sun = new THREE.DirectionalLight(0xffc994, 3.6);
 sun.castShadow = true;
@@ -369,7 +369,7 @@ function makeRoadTexture() {
   const w = 256, h = 1024, cv = document.createElement('canvas');
   cv.width = w; cv.height = h;
   const g = cv.getContext('2d');
-  g.fillStyle = '#b39468'; g.fillRect(0, 0, w, h);
+  g.fillStyle = '#c6a878'; g.fillRect(0, 0, w, h);
   const img = g.getImageData(0, 0, w, h), d = img.data;
   for (let i = 0; i < d.length; i += 4) {
     const n = (Math.random() - 0.5) * 40;
@@ -379,16 +379,16 @@ function makeRoadTexture() {
   for (const cx of [w * 0.29, w * 0.71]) {
     const grad = g.createLinearGradient(cx - 30, 0, cx + 30, 0);
     grad.addColorStop(0, 'rgba(126,100,70,0)');
-    grad.addColorStop(0.5, 'rgba(120,94,66,0.55)');
+    grad.addColorStop(0.5, 'rgba(150,118,84,0.55)');
     grad.addColorStop(1, 'rgba(126,100,70,0)');
     g.fillStyle = grad; g.fillRect(cx - 30, 0, 60, h);
   }
   const cg = g.createLinearGradient(0, 0, w, 0);
-  cg.addColorStop(0, 'rgba(88,68,46,0.5)');
+  cg.addColorStop(0, 'rgba(120,94,64,0.45)');
   cg.addColorStop(0.16, 'rgba(176,150,112,0.05)');
   cg.addColorStop(0.5, 'rgba(206,182,144,0.30)');
   cg.addColorStop(0.84, 'rgba(176,150,112,0.05)');
-  cg.addColorStop(1, 'rgba(88,68,46,0.5)');
+  cg.addColorStop(1, 'rgba(120,94,64,0.45)');
   g.fillStyle = cg; g.fillRect(0, 0, w, h);
   for (let i = 0; i < 1800; i++) {
     const x = Math.random() * w, y = Math.random() * h, r = Math.random() * 1.9 + 0.3;
@@ -397,8 +397,8 @@ function makeRoadTexture() {
   }
   const ed = g.createLinearGradient(0, 0, w, 0);
   ed.addColorStop(0.0, 'rgba(0,0,0,1)');
-  ed.addColorStop(0.12, 'rgba(0,0,0,0)');
-  ed.addColorStop(0.88, 'rgba(0,0,0,0)');
+  ed.addColorStop(0.20, 'rgba(0,0,0,0)');
+  ed.addColorStop(0.80, 'rgba(0,0,0,0)');
   ed.addColorStop(1.0, 'rgba(0,0,0,1)');
   g.globalCompositeOperation = 'destination-out';
   g.fillStyle = ed; g.fillRect(0, 0, w, h);
@@ -537,7 +537,7 @@ function scatter(geo, mat, count, minRoad, sMin, sMax, cast) {
     pos.setXYZ(i, pos.getX(i) * f, pos.getY(i) * f, pos.getZ(i) * f);
   }
   shrubGeo.computeVertexNormals();
-  scatter(shrubGeo, new THREE.MeshStandardMaterial({ color: 0x3f4a26, roughness: 0.95, flatShading: true }), 2400, 4.6, 0.7, 2.4, true);
+  scatter(shrubGeo, new THREE.MeshStandardMaterial({ color: 0x5b6440, roughness: 0.95, flatShading: true }), 2400, 4.6, 0.6, 1.8, true);
   scatter(new THREE.DodecahedronGeometry(1, 0), new THREE.MeshStandardMaterial({ color: 0x776555, roughness: 0.93, flatShading: true }), 420, 4.5, 0.2, 0.9, true);
 }
 // acacias
@@ -600,10 +600,17 @@ function scatter(geo, mat, count, minRoad, sMin, sMax, cast) {
 setProgress(0.78);
 
 // ============================================================ HILUX
-const hilux = buildHilux();
-const truck = hilux.root;
-const truckBody = hilux.body;
+const truck = new THREE.Group();
+const truckBody = new THREE.Group();
+truck.add(truckBody);
 scene.add(truck);
+const hilux = { root: truck, body: truckBody, wheels: [] };
+loadHilux('./truck.glb', renderer).then(h => {
+  truckBody.add(h.root);
+  hilux.wheels = h.wheels;
+  window.__truckLoaded = true;
+  document.title = 'TRUCK ok size=' + h.box.getSize(new THREE.Vector3()).toArray().map(v=>v.toFixed(2)).join('x') + ' wheels=' + h.wheels.length;
+}).catch(e => { console.error('truck model failed', e); window.__truckErr = String(e); });
 setProgress(0.88);
 
 // ============================================================ dust

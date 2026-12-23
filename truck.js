@@ -180,7 +180,7 @@ export function buildHilux(paintColor = 0xece9e2) {
   add(new THREE.CylinderGeometry(0.035, 0.035, 0.12, 8), chrome, 0, 0.60, ZB - 0.16, Math.PI / 2);
   for (const sx of [1, -1]) {
     add(new THREE.BoxGeometry(0.15, 0.30, 0.02), plastic, sx * 0.77, 1.10, ZB - 0.048);
-    add(new THREE.BoxGeometry(0.13, 0.20, 0.03), redMat, sx * 0.77, 1.13, ZB - 0.055);
+    add(new THREE.BoxGeometry(0.15, 0.24, 0.03), redMat, sx * 0.77, 1.13, ZB - 0.058);
     add(new THREE.BoxGeometry(0.13, 0.075, 0.03), new THREE.MeshStandardMaterial({ color: 0xd8d2c2, roughness: 0.3, metalness: 0.2 }), sx * 0.77, 1.01, ZB - 0.055);
   }
   // mirrors
@@ -198,12 +198,17 @@ export function buildHilux(paintColor = 0xece9e2) {
   const sackA = new THREE.MeshStandardMaterial({ color: 0x9c8657, roughness: 0.98 });
   const sackB = new THREE.MeshStandardMaterial({ color: 0x6d7a4a, roughness: 0.98 });
   const canMat = new THREE.MeshStandardMaterial({ color: 0x2d4628, roughness: 0.5, metalness: 0.5 });
-  add(new RoundedBoxGeometry(0.66, 0.34, 0.46, 3, 0.10), sackA, -0.40, 1.12, -1.35, 0, 0.14);
-  add(new RoundedBoxGeometry(0.64, 0.32, 0.44, 3, 0.10), sackB, 0.40, 1.11, -1.40, 0, -0.2);
-  add(new RoundedBoxGeometry(0.58, 0.30, 0.42, 3, 0.10), sackB, -0.32, 1.10, -1.98, 0, 0.28);
-  add(new RoundedBoxGeometry(0.56, 0.30, 0.42, 3, 0.10), sackA, 0.42, 1.10, -2.04, 0, -0.1);
-  add(new THREE.BoxGeometry(0.16, 0.40, 0.28), canMat, 0.64, 1.30, -2.38);
-  add(new THREE.BoxGeometry(0.16, 0.40, 0.28), canMat, 0.42, 1.30, -2.38);
+  add(new RoundedBoxGeometry(0.72, 0.40, 0.50, 3, 0.12), sackA, -0.38, 1.20, -1.32, 0, 0.14);
+  add(new RoundedBoxGeometry(0.70, 0.38, 0.48, 3, 0.12), sackB, 0.38, 1.19, -1.36, 0, -0.2);
+  add(new RoundedBoxGeometry(0.64, 0.36, 0.46, 3, 0.12), sackB, -0.30, 1.18, -1.92, 0, 0.28);
+  add(new RoundedBoxGeometry(0.62, 0.36, 0.46, 3, 0.12), sackA, 0.40, 1.18, -1.98, 0, -0.1);
+  add(new RoundedBoxGeometry(0.66, 0.34, 0.48, 3, 0.12), sackB, -0.18, 1.50, -1.60, 0, 0.35);
+  add(new RoundedBoxGeometry(0.56, 0.30, 0.42, 3, 0.12), sackA, 0.34, 1.52, -1.52, 0, -0.3);
+  add(new THREE.BoxGeometry(0.17, 0.44, 0.30), canMat, 0.60, 1.40, -2.30);
+  add(new THREE.BoxGeometry(0.17, 0.44, 0.30), canMat, 0.36, 1.40, -2.30);
+  const rope = new THREE.MeshStandardMaterial({ color: 0x8a7a5c, roughness: 0.9 });
+  add(new THREE.BoxGeometry(0.035, 0.035, 1.10), rope, -0.10, 1.66, -1.62, 0.1, 0, 0);
+  add(new THREE.BoxGeometry(0.035, 0.035, 1.10), rope, 0.42, 1.60, -1.62, 0.1, 0, 0);
 
   // ---------- cabin interior + driver
   {
@@ -298,4 +303,99 @@ export function buildHilux(paintColor = 0xece9e2) {
 
   root.traverse(o => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
   return { root, body, wheels };
+}
+
+// ---------------------------------------------------------------- real model
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { KTX2Loader } from 'three/addons/loaders/KTX2Loader.js';
+
+export async function loadHilux(url = './truck.glb', renderer = null, paintColor = 0xf0ede6) {
+  const loader = new GLTFLoader();
+  if (renderer) {
+    const ktx = new KTX2Loader()
+      .setTranscoderPath('https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/libs/basis/')
+      .detectSupport(renderer);
+    loader.setKTX2Loader(ktx);
+  }
+  const gltf = await loader.loadAsync(url);
+  const root = new THREE.Group();
+  const model = gltf.scene;
+  model.traverse(o => {
+    if (o.isMesh) {
+      o.castShadow = true;
+      o.receiveShadow = true;
+      if (o.material) { o.material.envMapIntensity = 1.0; o.material.needsUpdate = true; }
+    }
+  });
+  let box = new THREE.Box3().setFromObject(model);
+  let size = new THREE.Vector3(); box.getSize(size);
+  if (size.x > size.z) { model.rotation.y = Math.PI / 2; }
+  box = new THREE.Box3().setFromObject(model);
+  box.getSize(size);
+  model.position.y -= box.min.y;
+  const paintMats = [];
+  model.traverse(o => {
+    if (o.isMesh && o.material) {
+      const mats = Array.isArray(o.material) ? o.material : [o.material];
+      for (const m of mats) {
+        if (/paint/i.test(m.name) && !/rim/i.test(m.name)) {
+          m.color.setHex(paintColor);
+          m.metalness = Math.min(0.5, m.metalness ?? 0.2);
+          m.roughness = 0.34;
+          m.clearcoat = 1.0;
+          m.clearcoatRoughness = 0.16;
+          m.envMapIntensity = 1.1;
+          paintMats.push(m);
+        }
+      }
+    }
+  });
+  for (const m of paintMats) {
+    m.onBeforeCompile = (sh) => {
+      sh.vertexShader = sh.vertexShader
+        .replace('#include <common>', '#include <common>\nvarying vec3 vWP;')
+        .replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\nvWP = (modelMatrix * vec4(transformed,1.0)).xyz;');
+      sh.fragmentShader = sh.fragmentShader
+        .replace('#include <common>', `#include <common>
+          varying vec3 vWP;
+          float hsh(vec2 p){ return fract(sin(dot(p, vec2(41.3,289.1))) * 43758.5453); }
+          float vnz(vec2 p){ vec2 i=floor(p), f=fract(p); f=f*f*(3.0-2.0*f);
+            return mix(mix(hsh(i),hsh(i+vec2(1,0)),f.x), mix(hsh(i+vec2(0,1)),hsh(i+vec2(1,1)),f.x), f.y); }`)
+        .replace('#include <color_fragment>', `#include <color_fragment>
+          float band = smoothstep(1.35, 0.55, vWP.y);
+          float streak = vnz(vec2(vWP.x * 11.0, vWP.y * 1.6)) * 0.55 + vnz(vec2(vWP.z * 8.0, vWP.y * 2.4)) * 0.45;
+          float dirt = clamp(band * (0.35 + streak * 1.0), 0.0, 1.0);
+          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.33, 0.27, 0.20), dirt * 0.5);
+        `);
+    };
+  }
+  const cargo = new THREE.Group();
+  const sackA = new THREE.MeshStandardMaterial({ color: 0xa08a5a, roughness: 0.97 });
+  const sackB = new THREE.MeshStandardMaterial({ color: 0x6f7c4c, roughness: 0.97 });
+  const canMat = new THREE.MeshStandardMaterial({ color: 0x2d4628, roughness: 0.55, metalness: 0.4 });
+  const ropeMat = new THREE.MeshStandardMaterial({ color: 0x8a7a5c, roughness: 0.9 });
+  const bedY = box.max.y * 0.60;
+  const addCargo = (geo, mat, x, y, z, ry) => {
+    const m = new THREE.Mesh(geo, mat);
+    m.position.set(x, bedY + y, z);
+    m.rotation.y = ry || 0;
+    m.castShadow = true; m.receiveShadow = true;
+    cargo.add(m);
+  };
+  const bz = -box.max.z * 0.56;
+  addCargo(new RoundedBoxGeometry(0.74, 0.42, 0.52, 3, 0.12), sackA, -0.38, 0.06, bz + 0.36, 0.14);
+  addCargo(new RoundedBoxGeometry(0.72, 0.40, 0.50, 3, 0.12), sackB, 0.38, 0.05, bz + 0.30, -0.2);
+  addCargo(new RoundedBoxGeometry(0.66, 0.38, 0.48, 3, 0.12), sackB, -0.30, 0.04, bz - 0.34, 0.28);
+  addCargo(new RoundedBoxGeometry(0.64, 0.38, 0.48, 3, 0.12), sackA, 0.40, 0.04, bz - 0.40, -0.1);
+  addCargo(new RoundedBoxGeometry(0.68, 0.36, 0.50, 3, 0.12), sackB, -0.16, 0.40, bz, 0.35);
+  addCargo(new RoundedBoxGeometry(0.58, 0.32, 0.44, 3, 0.12), sackA, 0.34, 0.42, bz + 0.06, -0.3);
+  addCargo(new THREE.BoxGeometry(0.17, 0.44, 0.30), canMat, 0.60, 0.26, bz - 0.72);
+  addCargo(new THREE.BoxGeometry(0.17, 0.44, 0.30), canMat, 0.36, 0.26, bz - 0.72);
+  addCargo(new THREE.BoxGeometry(0.035, 0.035, 1.05), ropeMat, -0.08, 0.58, bz);
+  addCargo(new THREE.BoxGeometry(0.035, 0.035, 1.05), ropeMat, 0.42, 0.52, bz);
+  root.add(cargo);
+  const wheels = ['wheel_FL', 'wheel_FR', 'wheel_RL', 'wheel_RR']
+    .map(n => model.getObjectByName(n)).filter(Boolean);
+  root.add(model);
+  return { root, model, body: model, wheels, box };
 }
