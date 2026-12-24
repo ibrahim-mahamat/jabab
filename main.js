@@ -356,14 +356,14 @@ const roadSamples = [];
     const allDirt = new URLSearchParams(location.search).has('dirtonly');
     for (let i = 0; i < roadSamples.length; i++) {
       const z = roadSamples[i].z;
-      const seg = Math.floor(i / SEG);
-      // surface by region: no seal in the canyon or Ennedi, none in the basalt north
-      const canyonBand = (z < 700 && z > 80);
-      const basaltBand = (z > 760);
-      let tar = 0;
+      // his rule: town to town it is all tarmac, except the north, which is desert and mountains
+      // and stays a dirt track. no alternation, and no band thresholds written in the old
+      // 4 km coordinates (those were the reason the capital's highway came out unsurfaced).
+      const frac = i / roadSamples.length;
+      const north = frac < 0.30;
+      let tar = north ? 0 : 1;
       if (allTar) tar = 1;
       else if (allDirt) tar = 0;
-      else if (!canyonBand && !basaltBand) tar = (seg % 2 === 1) ? 1 : 0;
       roadSamples[i].surf = tar;
     }
   }
@@ -401,6 +401,18 @@ function roadDistance(x, z) {
     if (d < best) { best = d; bi = i; }
   }
   return { d: Math.sqrt(best), i: bi };
+}
+
+// the truck has to ride the road surface, not the ground grid: the grid is 52 m cells and it
+// interpolates across the carved corridor, so sampling it alone put the wheels under the tarmac
+// on the crown and on the diagonal crossings. near the centreline the road profile wins.
+function groundY(x, z) {
+  const g = terrainH(x, z);
+  const rd = roadDistance(x, z);
+  if (rd.d > 11) return g;
+  const ry = roadSamples[rd.i].y;
+  const t = rd.d < 3.5 ? 1 : 1 - (rd.d - 3.5) / 7.5;
+  return g * (1 - t) + ry * t;
 }
 
 // ============================================================ detail textures
@@ -939,19 +951,20 @@ function makeRoadTexture() {
   const w = 256, h = 1024, cv = document.createElement('canvas');
   cv.width = w; cv.height = h;
   const g = cv.getContext('2d');
-  g.fillStyle = '#6d5138'; g.fillRect(0, 0, w, h);
+  g.fillStyle = '#4b453d'; g.fillRect(0, 0, w, h);
   const img = g.getImageData(0, 0, w, h), d = img.data;
   for (let i = 0; i < d.length; i += 4) {
     const n = (Math.random() - 0.5) * 40;
     d[i] += n; d[i + 1] += n * 0.95; d[i + 2] += n * 0.85;
   }
   g.putImageData(img, 0, 0);
+  // the wheel tracks are swept clean and dark; the loose sand lives at the edge and the verge
   for (const cx of [w * 0.33, w * 0.67]) {
-    const grad = g.createLinearGradient(cx - 30, 0, cx + 30, 0);
-    grad.addColorStop(0, 'rgba(108,88,70,0)');
-    grad.addColorStop(0.5, 'rgba(58,42,30,0.80)');
-    grad.addColorStop(1, 'rgba(108,88,70,0)');
-    g.fillStyle = grad; g.fillRect(cx - 30, 0, 60, h);
+    const grad = g.createLinearGradient(cx - 34, 0, cx + 34, 0);
+    grad.addColorStop(0, 'rgba(48,43,37,0)');
+    grad.addColorStop(0.5, 'rgba(30,27,23,0.62)');
+    grad.addColorStop(1, 'rgba(48,43,37,0)');
+    g.fillStyle = grad; g.fillRect(cx - 34, 0, 68, h);
   }
   for (let i = 0; i < 240; i++) {
     const y = Math.random() * h, side = Math.random() > 0.5 ? 1 : 0;
@@ -963,11 +976,13 @@ function makeRoadTexture() {
     g.beginPath(); g.ellipse(x0, y, 60 + Math.random() * 70, 4 + Math.random() * 9, 0.02, 0, 7); g.fill();
   }
   const cg = g.createLinearGradient(0, 0, w, 0);
-  cg.addColorStop(0, 'rgba(48,36,26,0.62)');
-  cg.addColorStop(0.16, 'rgba(120,98,76,0.05)');
-  cg.addColorStop(0.5, 'rgba(150,126,100,0.22)');
-  cg.addColorStop(0.84, 'rgba(120,98,76,0.05)');
-  cg.addColorStop(1, 'rgba(48,36,26,0.62)');
+  cg.addColorStop(0, 'rgba(186,158,120,0.92)');     // sand drifted over the edge
+  cg.addColorStop(0.10, 'rgba(170,144,110,0.55)');
+  cg.addColorStop(0.24, 'rgba(120,100,78,0.10)');
+  cg.addColorStop(0.5, 'rgba(70,62,52,0.10)');
+  cg.addColorStop(0.76, 'rgba(120,100,78,0.10)');
+  cg.addColorStop(0.90, 'rgba(170,144,110,0.55)');
+  cg.addColorStop(1, 'rgba(186,158,120,0.92)');
   g.fillStyle = cg; g.fillRect(0, 0, w, h);
   for (let i = 0; i < 900; i++) {
     const x = Math.random() * w, y = Math.random() * h, r = Math.random() * 1.1 + 0.25;
@@ -2599,7 +2614,7 @@ function buildTown(frac, size) {
   }
   // the three big towns have a tarmac street through them; the north stays dirt
   {
-    const paved = Math.abs(frac - 0.985) < 0.01 || Math.abs(frac - 0.62) < 0.01 || Math.abs(frac - 0.865) < 0.01;
+    const paved = frac >= 0.30;   // sealed towns everywhere the road is sealed
     tarmacStrip(i, 150, 4.3, paved ? tarMat : dirtStreetMat);
   }
   // petrol station out past the market
@@ -3250,8 +3265,16 @@ state.gn = 1;     // manual gear number 1..4
   const a = roadSamples[6], b = roadSamples[26];
   state.x = a.x; state.z = a.z;
   state.heading = Math.atan2(b.x - a.x, b.z - a.z);
+  // put him back where he stopped, not at the start of the road (read here: the save object is
+  // built further down the file, and touching it this early is a temporal-dead-zone error)
+  let __sv = {};
+  try { __sv = JSON.parse(localStorage.getItem('tchadi_v1') || '{}') || {}; } catch (e) { __sv = {}; }
+  if (isFinite(__sv.x) && isFinite(__sv.z) && Math.hypot(__sv.x, __sv.z) > 1) {
+    state.x = Number(__sv.x); state.z = Number(__sv.z);
+    if (isFinite(__sv.hd)) state.heading = Number(__sv.hd);
+  }
 }
-truck.position.set(state.x, terrainH(state.x, state.z), state.z);
+truck.position.set(state.x, groundY(state.x, state.z), state.z);
 truck.rotation.y = state.heading + Math.PI;   // GLB faces -Z, travel is +fwd
 
 const clock = new THREE.Clock();
@@ -3326,7 +3349,8 @@ function persist() {
     localStorage.setItem(SAVE_KEY, JSON.stringify({
       money: game.money, fuel: game.fuel, up: game.up, idx: game.idx,
       eng: game.eng, tyre: game.tyre, paint: game.paint, cloth: game.cloth, veh: game.veh, vehOwned: game.vehOwned,
-      job: game.job, box: game.box
+      job: game.job, box: game.box,
+      x: state.x, z: state.z, hd: state.heading
     }));
   } catch (e) {}
 }
@@ -3458,7 +3482,7 @@ const ARRIVE_R = parseFloat(_q2.get('arr')) || 150;
     const i2 = Math.min(roadSamples.length - 1, Math.round(gf * (roadSamples.length - 1)) + 6);
     const q = roadSamples[i2];
     state.heading = Math.atan2(q.x - p.x, q.z - p.z);
-    truck.position.set(state.x, terrainH(state.x, state.z), state.z);
+    truck.position.set(state.x, groundY(state.x, state.z), state.z);
     truck.rotation.y = state.heading + Math.PI;   // GLB faces -Z, travel is +fwd
     let best = 0, bd = 1e18;
     for (let i3 = 0; i3 < TOWNS.length; i3++) { const dd = Math.abs(TOWNS[i3].f - gf); if (dd < bd) { bd = dd; best = i3; } }
@@ -3802,7 +3826,7 @@ function step(dt) {
     }
   }
 
-  let gy = terrainH(state.x, state.z);
+  let gy = groundY(state.x, state.z);
   truck.position.set(state.x, gy, state.z);
   truck.rotation.y = state.heading + Math.PI;   // GLB faces -Z, travel is +fwd
 
@@ -3847,7 +3871,8 @@ function step(dt) {
   // filled the frame with terrain and the truck disappeared under it. lift it and look further
   // ahead as speed rises, the way a chase camera does.
   const height = 2.45 + Math.min(0.85, spd * 0.016);
-  const CY = parseFloat(__q.get('camyaw') || '0') * Math.PI / 180;
+  if (!camDrag.on) camDrag.yaw *= Math.max(0, 1 - dt * 1.1);
+  const CY = camDrag.yaw + parseFloat(__q.get('camyaw') || '0') * Math.PI / 180;
   const cyw = Math.cos(CY), syw = Math.sin(CY);
   const f2x = fwd.x * cyw - fwd.z * syw, f2z = fwd.x * syw + fwd.z * cyw;
   const desired = new THREE.Vector3(
@@ -3940,7 +3965,254 @@ function step(dt) {
   if (window.__applyCam) window.__applyCam();
 }
 
+// ============================================================ sound
+// Everything here is synthesised in the page: no audio files to download, no samples to clear,
+// and the radio plays music generated on the fly, so it is free to use by construction.
+const AUD = (() => {
+  let ctx = null, master = null, ready = false;
+  let e1, e2, eSub, eGain, eFilt, eNoiseGain;
+  let tGain, tFilt, tRumGain;
+  let wGain, wFilt;
+  let hornGain, horn = false;
+  let radioGain, radioTimer = 0, radioBeat = 0, radioOn = false;
+  let analyser = null, wave = null, lastRms = 0;
+  const BEAT = 0.26;
+
+  function noiseBuf(sec) {
+    const n = Math.max(1, Math.floor(ctx.sampleRate * sec));
+    const b = ctx.createBuffer(1, n, ctx.sampleRate);
+    const d = b.getChannelData(0);
+    for (let i = 0; i < n; i++) d[i] = Math.random() * 2 - 1;
+    return b;
+  }
+
+  function start() {
+    if (ready) return true;
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return false;
+    try { ctx = new AC(); } catch (e) { return false; }
+    master = ctx.createGain(); master.gain.value = 0.85;
+    analyser = ctx.createAnalyser(); analyser.fftSize = 512;
+    wave = new Uint8Array(analyser.fftSize);
+    master.connect(analyser); analyser.connect(ctx.destination);
+    const nb = noiseBuf(2);
+
+    // engine: a diesel six, two saws and a sub under a lowpass that opens with throttle
+    eFilt = ctx.createBiquadFilter(); eFilt.type = 'lowpass'; eFilt.frequency.value = 420; eFilt.Q.value = 2.4;
+    eGain = ctx.createGain(); eGain.gain.value = 0;
+    e1 = ctx.createOscillator(); e1.type = 'sawtooth'; e1.frequency.value = 60;
+    e2 = ctx.createOscillator(); e2.type = 'square'; e2.frequency.value = 91;
+    eSub = ctx.createOscillator(); eSub.type = 'sine'; eSub.frequency.value = 31;
+    const g2 = ctx.createGain(); g2.gain.value = 0.30;
+    const gs = ctx.createGain(); gs.gain.value = 0.65;
+    e1.connect(eFilt); e2.connect(g2); g2.connect(eFilt); eSub.connect(gs); gs.connect(eFilt);
+    eFilt.connect(eGain); eGain.connect(master);
+    const eNS = ctx.createBufferSource(); eNS.buffer = nb; eNS.loop = true;
+    const eBP = ctx.createBiquadFilter(); eBP.type = 'bandpass'; eBP.frequency.value = 105; eBP.Q.value = 1.1;
+    eNoiseGain = ctx.createGain(); eNoiseGain.gain.value = 0;
+    eNS.connect(eBP); eBP.connect(eNoiseGain); eNoiseGain.connect(master);
+    e1.start(); e2.start(); eSub.start(); eNS.start();
+
+    // tyres: noise banded by surface, plus a low rumble that only shows on sand and gravel
+    const tS = ctx.createBufferSource(); tS.buffer = nb; tS.loop = true;
+    tFilt = ctx.createBiquadFilter(); tFilt.type = 'bandpass'; tFilt.frequency.value = 1400; tFilt.Q.value = 0.7;
+    tGain = ctx.createGain(); tGain.gain.value = 0;
+    tS.connect(tFilt); tFilt.connect(tGain); tGain.connect(master);
+    const tRS = ctx.createBufferSource(); tRS.buffer = nb; tRS.loop = true;
+    const tRF = ctx.createBiquadFilter(); tRF.type = 'lowpass'; tRF.frequency.value = 220;
+    tRumGain = ctx.createGain(); tRumGain.gain.value = 0;
+    tRS.connect(tRF); tRF.connect(tRumGain); tRumGain.connect(master);
+    tS.start(); tRS.start();
+
+    // wind over the cab
+    const wS = ctx.createBufferSource(); wS.buffer = nb; wS.loop = true;
+    wFilt = ctx.createBiquadFilter(); wFilt.type = 'lowpass'; wFilt.frequency.value = 600;
+    wGain = ctx.createGain(); wGain.gain.value = 0;
+    wS.connect(wFilt); wFilt.connect(wGain); wGain.connect(master);
+    wS.start();
+
+    // horn: two reeds, the way a Chadian pickup sounds
+    hornGain = ctx.createGain(); hornGain.gain.value = 0;
+    const h1 = ctx.createOscillator(); h1.type = 'square'; h1.frequency.value = 415;
+    const h2 = ctx.createOscillator(); h2.type = 'square'; h2.frequency.value = 523;
+    const hf = ctx.createBiquadFilter(); hf.type = 'lowpass'; hf.frequency.value = 2200;
+    h1.connect(hf); h2.connect(hf); hf.connect(hornGain); hornGain.connect(master);
+    h1.start(); h2.start();
+
+    // radio bus
+    radioGain = ctx.createGain(); radioGain.gain.value = 0;
+    radioGain.connect(master);
+
+    ready = true;
+    if (ctx.state === 'suspended') ctx.resume();
+    return true;
+  }
+
+  // one beat of the radio: bass, a pluck from a pentatonic scale, a kick and a shaker
+  const PENT = [0, 3, 5, 7, 10];
+  const ROOT = 146.83;                     // D3
+  const MELODY = [0, 2, 4, 2, 3, 1, 2, 0, 3, 4, 2, 1, 0, 2, 3, 1];
+  function beat(i, when) {
+    const b = i % 8;
+    const bar = Math.floor(i / 8);
+    // kick
+    if (b === 0 || b === 3 || b === 6) {
+      const o = ctx.createOscillator(), g = ctx.createGain();
+      o.type = 'sine'; o.frequency.setValueAtTime(120, when); o.frequency.exponentialRampToValueAtTime(45, when + 0.16);
+      g.gain.setValueAtTime(0.9, when); g.gain.exponentialRampToValueAtTime(0.001, when + 0.22);
+      o.connect(g); g.connect(radioGain); o.start(when); o.stop(when + 0.24);
+    }
+    // shaker
+    {
+      const s = ctx.createBufferSource(); s.buffer = noiseBuf(0.06);
+      const f = ctx.createBiquadFilter(); f.type = 'highpass'; f.frequency.value = 4200;
+      const g = ctx.createGain(); g.gain.setValueAtTime(0.25, when); g.gain.exponentialRampToValueAtTime(0.001, when + 0.06);
+      s.connect(f); f.connect(g); g.connect(radioGain); s.start(when); s.stop(when + 0.07);
+    }
+    // bass on the root and the fifth
+    if (b === 0 || b === 4 || b === 6) {
+      const o = ctx.createOscillator(), g = ctx.createGain();
+      o.type = 'triangle';
+      const semi = b === 6 ? 7 : 0;
+      o.frequency.value = ROOT * Math.pow(2, semi / 12) * 0.5;
+      g.gain.setValueAtTime(0.5, when); g.gain.exponentialRampToValueAtTime(0.001, when + BEAT * 0.9);
+      o.connect(g); g.connect(radioGain); o.start(when); o.stop(when + BEAT);
+    }
+    // pluck
+    if (b % 2 === 1 || b === 5) {
+      const step = MELODY[(i + bar * 3) % MELODY.length];
+      const o = ctx.createOscillator(), g = ctx.createGain();
+      o.type = 'triangle';
+      o.frequency.value = ROOT * 2 * Math.pow(2, PENT[step % PENT.length] / 12) * (step >= 3 ? 1 : 1);
+      g.gain.setValueAtTime(0.28, when); g.gain.exponentialRampToValueAtTime(0.001, when + BEAT * 0.7);
+      o.connect(g); g.connect(radioGain); o.start(when); o.stop(when + BEAT);
+    }
+  }
+
+  function update(dt) {
+    if (!ready) return;
+    if (ctx.state === 'suspended') ctx.resume();
+    const spd = Math.abs(state.speed);
+    const thr = (typeof keys !== 'undefined' && keys.gas) ? 1 : 0;
+    const brk = (typeof keys !== 'undefined' && keys.brake) ? 1 : 0;
+    const rpm = 700 + spd * 46 + thr * 950;
+    const f = 24 + rpm * 0.030;
+    e1.frequency.value = f;
+    e2.frequency.value = f * 1.503;
+    eSub.frequency.value = f * 0.5;
+    eFilt.frequency.value = 340 + thr * 900 + spd * 9 + brk * 120;
+    eGain.gain.value = 0.045 + thr * 0.085 + Math.min(0.055, spd * 0.0011);
+    eNoiseGain.gain.value = 0.012 + thr * 0.022;
+
+    const sealed = state.surf ? 1 : 0;
+    tFilt.frequency.value = sealed ? 1650 : 780;
+    tGain.gain.value = Math.min(0.15, spd * 0.0032) * (sealed ? 1.0 : 1.25);
+    tRumGain.gain.value = Math.min(0.13, spd * 0.0022) * (sealed ? 0.35 : 1.0);
+
+    wGain.gain.value = Math.min(0.13, Math.pow(spd / 55, 2) * 0.13);
+    wFilt.frequency.value = 420 + spd * 20;
+
+    hornGain.gain.value = horn ? 0.14 : 0;
+    radioGain.gain.value = radioOn ? 0.17 : 0;
+    if (radioOn) {
+      radioTimer += dt;
+      while (radioTimer >= BEAT) {
+        radioTimer -= BEAT;
+        beat(radioBeat, ctx.currentTime + 0.03);
+        radioBeat++;
+      }
+    }
+    analyser.getByteTimeDomainData(wave);
+    let s = 0;
+    for (let i = 0; i < wave.length; i++) { const v = (wave[i] - 128) / 128; s += v * v; }
+    lastRms = Math.sqrt(s / wave.length);
+  }
+
+  return {
+    start, update,
+    setHorn(on) { horn = !!on; },
+    toggleRadio() { radioOn = !radioOn; if (radioOn && ready) { radioTimer = BEAT; radioBeat = 0; } return radioOn; },
+    radioOn() { return radioOn; },
+    state() { return { ready, ctx: ctx ? ctx.state : 'none', rms: +lastRms.toFixed(4), horn, radio: radioOn, engine: +eGain.gain.value.toFixed(3), tyres: +tGain.gain.value.toFixed(3), wind: +wGain.gain.value.toFixed(3) }; }
+  };
+})();
+window.__audio = () => AUD.state();
+window.__audioOffline = async () => {
+  const OAC = window.OfflineAudioContext || window.webkitOfflineAudioContext;
+  if (!OAC) return { error: 'no offline audio' };
+  const oc = new OAC(1, 44100 * 0.4, 44100);
+  const nb = oc.createBuffer(1, 44100, 44100);
+  const d0 = nb.getChannelData(0);
+  for (let i = 0; i < d0.length; i++) d0[i] = Math.random() * 2 - 1;
+  const filt = oc.createBiquadFilter(); filt.type = 'lowpass'; filt.frequency.value = 700; filt.Q.value = 2.4;
+  const gain = oc.createGain(); gain.gain.value = 0.09;
+  const o1 = oc.createOscillator(); o1.type = 'sawtooth'; o1.frequency.value = 62;
+  const o2 = oc.createOscillator(); o2.type = 'square'; o2.frequency.value = 93;
+  const o3 = oc.createOscillator(); o3.type = 'sine'; o3.frequency.value = 31;
+  const g2 = oc.createGain(); g2.gain.value = 0.3;
+  const g3 = oc.createGain(); g3.gain.value = 0.65;
+  o1.connect(filt); o2.connect(g2); g2.connect(filt); o3.connect(g3); g3.connect(filt);
+  filt.connect(gain); gain.connect(oc.destination);
+  o1.start(); o2.start(); o3.start();
+  const buf = await oc.startRendering();
+  const ch = buf.getChannelData(0);
+  let sum = 0, peak = 0;
+  for (let i = 0; i < ch.length; i++) { sum += ch[i] * ch[i]; if (Math.abs(ch[i]) > peak) peak = Math.abs(ch[i]); }
+  return { rms: +Math.sqrt(sum / ch.length).toFixed(4), peak: +peak.toFixed(3), samples: ch.length };
+};
+window.__audioTick = (dt) => AUD.update(dt || 0.016);
+window.__audioStart = () => AUD.start();
+window.__horn = (on) => AUD.setHorn(on);
+window.__radio = () => AUD.toggleRadio();
+
+// phones only allow audio after a gesture: start the whole layer on the first one
+{
+  const kick = () => { AUD.start(); };
+  ['pointerdown', 'touchstart', 'keydown'].forEach(ev => document.addEventListener(ev, kick, { once: true, passive: true }));
+  const mkBtn = (label, top, fn, toggle) => {
+    const b = document.createElement('button');
+    b.textContent = label;
+    b.style.cssText = 'position:fixed;left:12px;top:' + top + 'px;z-index:40;min-width:52px;height:40px;padding:0 10px;' +
+      'border-radius:10px;background:rgba(20,14,9,.66);color:#f0e6d2;border:1px solid rgba(240,230,210,.32);' +
+      'font:700 13px system-ui;touch-action:none;';
+    if (toggle) b.addEventListener('pointerdown', (e) => { e.preventDefault(); const on = fn(); b.style.background = on ? 'rgba(240,182,74,.85)' : 'rgba(20,14,9,.66)'; b.style.color = on ? '#1b120a' : '#f0e6d2'; });
+    else {
+      b.addEventListener('pointerdown', (e) => { e.preventDefault(); fn(true); });
+      b.addEventListener('pointerup', () => fn(false));
+      b.addEventListener('pointercancel', () => fn(false));
+      b.addEventListener('pointerleave', () => fn(false));
+    }
+    document.body.appendChild(b);
+    return b;
+  };
+  mkBtn('بوق', 74, (on) => AUD.setHorn(on), false);
+  mkBtn('راديو', 122, () => AUD.toggleRadio(), true);
+}
+
+const camDrag = { on: false, yaw: 0 };
+{
+  const cv = renderer.domElement;
+  let lx = 0, ly = 0, id = null;
+  cv.style.touchAction = 'none';
+  cv.addEventListener('pointerdown', (e) => { camDrag.on = true; id = e.pointerId; lx = e.clientX; ly = e.clientY; });
+  cv.addEventListener('pointermove', (e) => {
+    if (!camDrag.on || (id !== null && e.pointerId !== id)) return;
+    const dx = e.clientX - lx, dy = e.clientY - ly;
+    lx = e.clientX; ly = e.clientY;
+    camDrag.yaw += dx * 0.0062;
+  });
+  const up = (e) => { if (id === null || e.pointerId === id) { camDrag.on = false; id = null; } };
+  cv.addEventListener('pointerup', up);
+  cv.addEventListener('pointercancel', up);
+  cv.addEventListener('pointerleave', up);
+}
+window.__orbit = (v) => { camDrag.yaw = v; return camDrag.yaw; };
+window.__truckY = () => truck.position.y;
+window.__openSettings = () => openSettings();
+window.__closeSettings = () => closeSettings();
+
 function frame() {
+  window.__frames = (window.__frames || 0) + 1;
   if (window.__stripMode) return;
   clock.getDelta();
   let dt;
@@ -3966,6 +4238,8 @@ function frame() {
       }
     }
   }
+  window.__persistT = (window.__persistT || 0) + dt;
+  if (window.__persistT > 5) { window.__persistT = 0; persist(); }
   updateNav();
   updateMap(performance.now());
   updateTownVisibility(performance.now());
@@ -3973,6 +4247,7 @@ function frame() {
   updateTraffic(window.__simN ? window.__simN / 60 : dt);
   if (window.__simN) { for (let k = 0; k < window.__simN; k++) step(1 / 60); }
   else step(dt);
+  AUD.update(dt);
   renderer.render(scene, camera);
   if (window.__recTrack && window.__recTrack.requestFrame) window.__recTrack.requestFrame();
   if (window.__dump) {
@@ -4134,6 +4409,7 @@ window.__front = true;
   { const hud = document.getElementById('hud'); if (hud) hud.style.opacity = '0'; }
   const b = document.getElementById('fstart');
   if (b) b.addEventListener('click', () => {
+    AUD.start();
     window.__front = false;
     const f = document.getElementById('front');
     if (f) { f.classList.add('gone'); setTimeout(() => { f.style.display = 'none'; }, 500); }
