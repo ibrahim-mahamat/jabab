@@ -800,6 +800,15 @@ function buildTerrainGrid(gridN, size, hArr, colorSrc, roadFlatten, detailScale,
         varying vec3 vWPos; varying float vRoad; varying vec3 vReg; uniform sampler2D uDetail; uniform sampler2D uDirt; uniform sampler2D uSand;`)
       .replace('#include <map_fragment>', `
         vec3 base = texture2D(map, vMapUv).rgb;
+        // latitude bands over kilometres, not at a line: pale sand in the north, clay Sahel
+        // through the middle, darker and greener soil in the south
+        {
+          float latN = smoothstep(1200.0, 4600.0, vWPos.z);
+          float latS = smoothstep(-1200.0, -4600.0, vWPos.z);
+          vec3 latTint = mix(vec3(1.0), vec3(1.13, 1.05, 0.89), latN);
+          latTint = mix(latTint, vec3(0.88, 0.94, 0.87), latS);
+          base *= latTint;
+        }
         vec3 alt = texture2D(map, vec2(vMapUv.x * 0.37 + 0.21, vMapUv.y * 1.63 + 0.43)).rgb;
         base = mix(base, alt, 0.38);
         base = mix(vec3(dot(base, vec3(0.299,0.587,0.114))) * vec3(1.10, 1.00, 0.86), base, 0.30);
@@ -976,13 +985,17 @@ function makeRoadTexture() {
     g.beginPath(); g.ellipse(x0, y, 60 + Math.random() * 70, 4 + Math.random() * 9, 0.02, 0, 7); g.fill();
   }
   const cg = g.createLinearGradient(0, 0, w, 0);
-  cg.addColorStop(0, 'rgba(186,158,120,0.92)');     // sand drifted over the edge
-  cg.addColorStop(0.10, 'rgba(170,144,110,0.55)');
-  cg.addColorStop(0.24, 'rgba(120,100,78,0.10)');
-  cg.addColorStop(0.5, 'rgba(70,62,52,0.10)');
-  cg.addColorStop(0.76, 'rgba(120,100,78,0.10)');
-  cg.addColorStop(0.90, 'rgba(170,144,110,0.55)');
-  cg.addColorStop(1, 'rgba(186,158,120,0.92)');
+  // the drift has to fade into the surface over a wide band: drawn as a hard strip it reads as
+  // a light wedge lying on the road, with a straight edge he would name in the first second
+  cg.addColorStop(0, 'rgba(178,152,116,0.50)');
+  cg.addColorStop(0.07, 'rgba(166,140,108,0.30)');
+  cg.addColorStop(0.16, 'rgba(140,118,92,0.14)');
+  cg.addColorStop(0.30, 'rgba(96,80,62,0.05)');
+  cg.addColorStop(0.5, 'rgba(70,62,52,0.04)');
+  cg.addColorStop(0.70, 'rgba(96,80,62,0.05)');
+  cg.addColorStop(0.84, 'rgba(140,118,92,0.14)');
+  cg.addColorStop(0.93, 'rgba(166,140,108,0.30)');
+  cg.addColorStop(1, 'rgba(178,152,116,0.50)');
   g.fillStyle = cg; g.fillRect(0, 0, w, h);
   for (let i = 0; i < 900; i++) {
     const x = Math.random() * w, y = Math.random() * h, r = Math.random() * 1.1 + 0.25;
@@ -1769,6 +1782,78 @@ new GLTFLoader().parse(__u8.buffer, '', (gltf) => {
     boxBody.visible = false;
     truck.add(boxBody);
     window.__vehBox = boxBody;
+    window.__hiluxBody = m;
+
+    // ============================================================ the شاص: Land Cruiser 70 pickup
+    // he asked for this one by name: high on big narrow wheels, short bonnet over the front axle,
+    // a short square bed, cut arches, a grille and headlights so it has a face.
+    {
+      const lc = new THREE.Group();
+      const paint = new THREE.MeshStandardMaterial({ color: 0xe8e6df, roughness: 0.42, metalness: 0.35 });
+      const glass = new THREE.MeshStandardMaterial({ color: 0x16202a, roughness: 0.08, metalness: 0.7 });
+      const dark = new THREE.MeshStandardMaterial({ color: 0x14151a, roughness: 0.85 });
+      const chrome = new THREE.MeshStandardMaterial({ color: 0xb9bec4, roughness: 0.3, metalness: 0.9 });
+      const lamp = new THREE.MeshStandardMaterial({ color: 0xfff6da, roughness: 0.25, emissive: 0x2a2213 });
+      window.__paintMats = window.__paintMats || [];
+      window.__paintMats.push(paint);
+      const B = (w, h, d, mat, x, y, z) => { const b2 = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat); b2.position.set(x, y, z); b2.castShadow = true; b2.receiveShadow = true; lc.add(b2); return b2; };
+      // chassis and body sides: 4.9 m long, 1.75 wide, floor at 0.55
+      B(1.74, 0.10, 4.90, dark, 0, 0.52, 0);
+      B(1.70, 0.52, 1.85, paint, 0, 0.86, 0.55);        // cab lower
+      B(1.62, 0.60, 1.62, paint, 0, 1.40, 0.52);        // cab upper
+      B(1.66, 0.09, 1.70, paint, 0, 1.72, 0.52);        // roof
+      B(1.55, 0.52, 0.46, glass, 0, 1.40, 1.33);        // windscreen
+      B(0.06, 0.46, 1.20, glass, 0.815, 1.38, 0.45);    // door glass right
+      B(0.06, 0.46, 1.20, glass, -0.815, 1.38, 0.45);   // door glass left
+      B(1.50, 0.44, 0.06, glass, 0, 1.38, -0.30);       // rear window
+      // short square bed behind the cab
+      B(1.74, 0.14, 1.95, paint, 0, 0.86, -1.35);
+      B(0.10, 0.52, 1.95, paint, 0.82, 1.06, -1.35);
+      B(0.10, 0.52, 1.95, paint, -0.82, 1.06, -1.35);
+      B(1.74, 0.52, 0.10, paint, 0, 1.06, -2.30);
+      B(1.74, 0.52, 0.08, paint, 0, 1.06, -0.38);
+      // bonnet and front end
+      B(1.66, 0.34, 0.72, paint, 0, 0.98, 1.86);
+      B(1.60, 0.42, 0.14, dark, 0, 0.92, 2.24);          // grille recess
+      B(1.62, 0.34, 0.10, chrome, 0, 0.92, 2.27);        // grille
+      B(0.30, 0.20, 0.10, lamp, 0.55, 1.02, 2.30);       // headlamps
+      B(0.30, 0.20, 0.10, lamp, -0.55, 1.02, 2.30);
+      B(1.70, 0.16, 0.14, chrome, 0, 0.70, 2.32);        // bumper
+      B(0.10, 0.12, 0.22, dark, 0.90, 1.28, 1.30);       // mirrors
+      B(0.10, 0.12, 0.22, dark, -0.90, 1.28, 1.30);
+      // door line and handles
+      B(0.02, 0.70, 0.02, dark, 0.86, 1.05, 0.02);
+      B(0.02, 0.70, 0.02, dark, -0.86, 1.05, 0.02);
+      B(0.05, 0.06, 0.18, chrome, 0.88, 1.10, 0.34);
+      B(0.05, 0.06, 0.18, chrome, -0.88, 1.10, 0.34);
+      // cut arches: dark wells the wheels sit inside
+      for (const zz of [1.55, -1.05]) {
+        for (const sx of [1, -1]) {
+          const w2 = new THREE.Mesh(new THREE.CylinderGeometry(0.52, 0.52, 0.30, 14, 1, true), dark);
+          w2.rotation.z = Math.PI / 2;
+          w2.position.set(sx * 0.80, 0.52, zz);
+          lc.add(w2);
+        }
+      }
+      // big narrow wheels, nearly flush with the body sides
+      const wheelGeo = new THREE.CylinderGeometry(0.40, 0.40, 0.24, 16);
+      const rimGeo = new THREE.CylinderGeometry(0.22, 0.22, 0.26, 12);
+      window.__lcWheels = [];
+      for (const zz of [1.55, -1.05]) {
+        for (const sx of [1, -1]) {
+          const w2 = new THREE.Group();
+          const tyre = new THREE.Mesh(wheelGeo, dark); tyre.rotation.z = Math.PI / 2; tyre.castShadow = true;
+          const rim = new THREE.Mesh(rimGeo, chrome); rim.rotation.z = Math.PI / 2;
+          w2.add(tyre); w2.add(rim);
+          w2.position.set(sx * 0.78, 0.40, zz);
+          lc.add(w2);
+          window.__lcWheels.push(w2);
+        }
+      }
+      lc.visible = false;
+      truck.add(lc);
+      window.__lc70 = lc;
+    }
   }
   applyUpgrades();
   m.traverse((o) => { o.matrixWorldAutoUpdate = true; o.matrixWorldNeedsUpdate = true; });
@@ -2372,6 +2457,11 @@ function block(g, x, z, rot, S, facing) {
   b.name = 'block';
   b.rotation.y = rot;
   const W = (5.6 + rand() * 3.6) * S, D = (5.0 + rand() * 3.0) * S, H = (2.5 + rand() * 1.8) * S;
+  // not every compound in a Chadian town is finished or the same: some are bare block, some are
+  // rendered and painted, a few are still going up with rebar out of the top
+  const unfinished = rand() < 0.13;
+  const painted = !unfinished && rand() < 0.22;
+  const metalRoof = !unfinished && rand() < 0.26;
   const dark = openMat;
   const wall = wallMats[Math.abs(Math.round(x * 7 + z * 13)) % wallMats.length];
   let roadSide = facing || 0;
@@ -2439,9 +2529,9 @@ function block(g, x, z, rot, S, facing) {
     seed = __s0;
   }
   // parapet posts along the roof edge
-  for (let k = -1; k <= 1; k++) b.add(box(0.30, 0.34, 0.30, mudMat2, k * W * 0.30, H + 0.37, D / 2 - 0.10));
+  if (!unfinished) for (let k = -1; k <= 1; k++) b.add(box(0.30, 0.34, 0.30, mudMat2, k * W * 0.30, H + 0.37, D / 2 - 0.10));
   // a roof room on some, which breaks the skyline
-  if (rand() < 0.45) {
+  if (!unfinished && !metalRoof && rand() < 0.45) {
     const w2 = W * (0.34 + rand() * 0.22), d2 = D * (0.32 + rand() * 0.20), h2 = H * (0.42 + rand() * 0.30);
     b.add(box(w2, h2, d2, mudMat, (rand() - 0.5) * (W - w2) * 0.7, H + h2 / 2, (rand() - 0.5) * (D - d2) * 0.5));
     b.add(box(w2 + 0.16, 0.14, d2 + 0.16, mudMat2, (rand() - 0.5) * (W - w2) * 0.7, H + h2 + 0.07, (rand() - 0.5) * (D - d2) * 0.5));
@@ -2452,6 +2542,29 @@ function block(g, x, z, rot, S, facing) {
     const wl = W * (0.9 + rand() * 0.5), wh = (1.5 + rand() * 0.5) * S;
     b.add(box(0.34, wh, D * 1.5, mudMat2, side * (W / 2 + 2.4 * S), wh / 2, 0));
     b.add(box(wl * 0.42, wh, 0.34, mudMat2, side * (W / 2 + 1.2 * S), wh / 2, D * 0.75));
+  }
+  // a painted frontage, the way a shop or a house on the street is picked out in blue or ochre
+  if (painted) {
+    const pc = [0x2f6f8f, 0x8a3b2a, 0x2f6b4a, 0xc9b06a, 0xd8d2c4][(rand() * 5) | 0];
+    const pm = new THREE.MeshStandardMaterial({ color: pc, roughness: 0.86 });
+    b.add(box(0.07, H * 0.60, D * 0.92, pm, roadSide * (W / 2 + 0.05), H * 0.40, 0));
+  }
+  // corrugated sheet roof on some, with the sheets a little proud of the wall
+  if (metalRoof) {
+    const cm = new THREE.MeshStandardMaterial({ color: 0x8d8a83, roughness: 0.62, metalness: 0.45 });
+    const rr = box(W + 0.5, 0.07, D + 0.5, cm, 0, H + 0.10, 0);
+    rr.rotation.z = (rand() - 0.5) * 0.05;
+    b.add(rr);
+  }
+  // an unfinished block: no parapet, no roof, rebar out of the top course
+  if (unfinished) {
+    const rebMat = new THREE.MeshStandardMaterial({ color: 0x6b5a4a, roughness: 0.9, metalness: 0.35 });
+    for (let i = 0; i < 7; i++) {
+      const rx = (rand() - 0.5) * W * 0.82, rz = (rand() - 0.5) * D * 0.82;
+      const rh = 0.45 + rand() * 0.55;
+      b.add(box(0.06, rh, 0.06, rebMat, rx, H + rh / 2, rz));
+    }
+    b.add(box(W, 0.16, D, mudMat2, 0, H + 0.08, 0));
   }
   g.add(b);
   return b;
@@ -3624,7 +3737,23 @@ function renderGarage() {
   const v = document.getElementById('gVeh');
   if (v) {
     v.innerHTML = '';
-    if (!game.vehOwned) {
+    // the vehicles he can buy, each with its price in front of him, and a tap that always
+    // answers: either he owns it, or he buys it, or he is told how much he is short
+    const VEHICLES = [
+      { id: 1, name: 'شاحنة بصندوق', cost: VEH_COST },
+      { id: 2, name: 'شاص · لاند كروزر ٧٠', cost: 110000 }
+    ];
+    v.innerHTML = '';
+    for (const vv of VEHICLES) {
+      const owned = game.vehOwned === vv.id || (game.vehOwned && vv.id === 1 && game.veh === vv.id);
+      const active = game.veh === vv.id;
+      v.appendChild(gbtn(vv.name + ' · ' + money2(vv.cost), active, false, () => {
+        if (game.veh === vv.id) { toast('هذي سيارتك', 2.0); return; }
+        if (game.money >= vv.cost) { buyVehicle(vv.id, vv.cost); }
+        else { toast('محتاج ' + money2(vv.cost - game.money) + ' قروش زيادة', 2.6); }
+      }));
+    }
+    if (false) {
       v.appendChild(gbtn('شاحنة بصندوق · ' + money2(VEH_COST), false, game.money < VEH_COST, buyVehicle));
     } else {
       v.appendChild(gbtn('هايلكس', game.veh === 0, false, () => setVeh(0)));
@@ -3655,9 +3784,10 @@ function setCloth(i) {
   persist(); applyUpgrades(); renderGarage();
   toast('بدلت لبس السواق', 1.8);
 }
-function buyVehicle() {
-  if (game.vehOwned || game.money < VEH_COST) return;
-  game.money -= VEH_COST; game.vehOwned = 1; game.veh = 1;
+function buyVehicle(id, cost) {
+  id = id || 1; cost = cost || VEH_COST;
+  if (game.money < cost) return;
+  game.money -= cost; game.vehOwned = Math.max(game.vehOwned, id); game.veh = id;
   persist(); applyUpgrades(); renderGarage();
   toast('شاحنة بصندوق — الحمل أكبر', 2.6);
 }
@@ -3668,6 +3798,9 @@ function applyUpgrades() {
   (window.__paintMats || []).forEach(mm => { mm.color.setHex(pc); });
   if (window.__shirtMat) window.__shirtMat.color.setHex(CLOTHES[game.cloth % CLOTHES.length]);
   if (window.__vehBox) window.__vehBox.visible = game.veh === 1;
+  // the شاص replaces the Hilux body outright
+  if (window.__lc70) window.__lc70.visible = game.veh === 2;
+  if (window.__hiluxBody) window.__hiluxBody.visible = game.veh !== 2;
 }
 if (elOpenBoard) elOpenBoard.addEventListener('click', () => openBoard());
 if (elOpenGarage) elOpenGarage.addEventListener('click', () => openGarage());
@@ -3976,7 +4109,7 @@ const AUD = (() => {
   let hornGain, horn = false;
   let radioGain, radioTimer = 0, radioBeat = 0, radioOn = false;
   let analyser = null, wave = null, lastRms = 0;
-  const BEAT = 0.26;
+  const BEAT = 0.115;   // twelve subdivisions to the bar, a shuffle feel
 
   function noiseBuf(sec) {
     const n = Math.max(1, Math.floor(ctx.sampleRate * sec));
@@ -4048,45 +4181,69 @@ const AUD = (() => {
     return true;
   }
 
-  // one beat of the radio: bass, a pluck from a pentatonic scale, a kick and a shaker
+  // the radio: a Chadian/Sudanese feel rather than a generic pentatonic loop. a 12/8 shuffle,
+  // doum-tak hand drum, hand claps on the off-beats, a kora-like pluck answering a call phrase,
+  // and a drone under it, which is what gives the modal sound rather than an arcade one.
   const PENT = [0, 3, 5, 7, 10];
   const ROOT = 146.83;                     // D3
-  const MELODY = [0, 2, 4, 2, 3, 1, 2, 0, 3, 4, 2, 1, 0, 2, 3, 1];
+  const CALL = [0, 2, 4, 3, 2, 4, 5];
+  const ANSWER = [4, 3, 2, 0, 2, 0];
+  function pluck(freq, when, gain, dur, bend) {
+    const o = ctx.createOscillator(), g = ctx.createGain();
+    o.type = 'triangle';
+    o.frequency.setValueAtTime(freq * 1.012, when);
+    o.frequency.exponentialRampToValueAtTime(freq * (bend || 0.995), when + dur);
+    g.gain.setValueAtTime(0.0001, when);
+    g.gain.exponentialRampToValueAtTime(gain, when + 0.008);
+    g.gain.exponentialRampToValueAtTime(0.0008, when + dur);
+    o.connect(g); g.connect(radioGain); o.start(when); o.stop(when + dur + 0.02);
+  }
+  function drum(when, low) {
+    const o = ctx.createOscillator(), g = ctx.createGain();
+    o.type = 'sine';
+    o.frequency.setValueAtTime(low ? 130 : 220, when);
+    o.frequency.exponentialRampToValueAtTime(low ? 52 : 150, when + (low ? 0.16 : 0.05));
+    g.gain.setValueAtTime(low ? 0.85 : 0.35, when);
+    g.gain.exponentialRampToValueAtTime(0.001, when + (low ? 0.22 : 0.07));
+    o.connect(g); g.connect(radioGain); o.start(when); o.stop(when + 0.24);
+  }
+  function clap(when) {
+    const s2 = ctx.createBufferSource(); s2.buffer = noiseBuf(0.05);
+    const f = ctx.createBiquadFilter(); f.type = 'bandpass'; f.frequency.value = 1800; f.Q.value = 1.4;
+    const g = ctx.createGain(); g.gain.setValueAtTime(0.16, when); g.gain.exponentialRampToValueAtTime(0.001, when + 0.05);
+    s2.connect(f); f.connect(g); g.connect(radioGain); s2.start(when); s2.stop(when + 0.06);
+  }
+  let drone = null;
   function beat(i, when) {
-    const b = i % 8;
-    const bar = Math.floor(i / 8);
-    // kick
-    if (b === 0 || b === 3 || b === 6) {
-      const o = ctx.createOscillator(), g = ctx.createGain();
-      o.type = 'sine'; o.frequency.setValueAtTime(120, when); o.frequency.exponentialRampToValueAtTime(45, when + 0.16);
-      g.gain.setValueAtTime(0.9, when); g.gain.exponentialRampToValueAtTime(0.001, when + 0.22);
-      o.connect(g); g.connect(radioGain); o.start(when); o.stop(when + 0.24);
+    const step = i % 12;                    // twelve subdivisions, a shuffle feel
+    const bar = Math.floor(i / 12);
+    // doum on 0 and 7, tak on 3, 5, 9, 11
+    if (step === 0 || step === 7) drum(when, true);
+    if (step === 3 || step === 5 || step === 9 || step === 11) drum(when, false);
+    if (step === 4 || step === 10) clap(when);
+    // call phrase in one bar, answer in the next, an octave down
+    if (step % 2 === 0) {
+      const phrase = (bar % 2 === 0) ? CALL : ANSWER;
+      const idx = Math.floor(step / 2) % phrase.length;
+      const semi = PENT[phrase[idx] % PENT.length] + ((bar % 4 === 3) ? 12 : 0);
+      const oct = (bar % 2 === 0) ? 2 : 1;
+      pluck(ROOT * oct * Math.pow(2, semi / 12), when, 0.22, 0.42, 0.985);
     }
-    // shaker
-    {
-      const s = ctx.createBufferSource(); s.buffer = noiseBuf(0.06);
-      const f = ctx.createBiquadFilter(); f.type = 'highpass'; f.frequency.value = 4200;
-      const g = ctx.createGain(); g.gain.setValueAtTime(0.25, when); g.gain.exponentialRampToValueAtTime(0.001, when + 0.06);
-      s.connect(f); f.connect(g); g.connect(radioGain); s.start(when); s.stop(when + 0.07);
+    // bass on the tonic and the fourth
+    if (step === 0 || step === 6) {
+      pluck(ROOT * 0.5 * Math.pow(2, (step === 6 ? 5 : 0) / 12), when, 0.34, 0.5, 0.99);
     }
-    // bass on the root and the fifth
-    if (b === 0 || b === 4 || b === 6) {
-      const o = ctx.createOscillator(), g = ctx.createGain();
-      o.type = 'triangle';
-      const semi = b === 6 ? 7 : 0;
-      o.frequency.value = ROOT * Math.pow(2, semi / 12) * 0.5;
-      g.gain.setValueAtTime(0.5, when); g.gain.exponentialRampToValueAtTime(0.001, when + BEAT * 0.9);
-      o.connect(g); g.connect(radioGain); o.start(when); o.stop(when + BEAT);
-    }
-    // pluck
-    if (b % 2 === 1 || b === 5) {
-      const step = MELODY[(i + bar * 3) % MELODY.length];
-      const o = ctx.createOscillator(), g = ctx.createGain();
-      o.type = 'triangle';
-      o.frequency.value = ROOT * 2 * Math.pow(2, PENT[step % PENT.length] / 12) * (step >= 3 ? 1 : 1);
-      g.gain.setValueAtTime(0.28, when); g.gain.exponentialRampToValueAtTime(0.001, when + BEAT * 0.7);
-      o.connect(g); g.connect(radioGain); o.start(when); o.stop(when + BEAT);
-    }
+  }
+  function startDrone() {
+    if (drone || !ready) return;
+    const o = ctx.createOscillator(), g = ctx.createGain(), lfo = ctx.createOscillator(), lg = ctx.createGain();
+    o.type = 'sine'; o.frequency.value = ROOT * 0.5;
+    g.gain.value = 0.05;
+    lfo.frequency.value = 3.1; lg.gain.value = 0.018;
+    lfo.connect(lg); lg.connect(g.gain);
+    o.connect(g); g.connect(radioGain);
+    o.start(); lfo.start();
+    drone = { o, g, lfo };
   }
 
   function update(dt) {
@@ -4131,7 +4288,7 @@ const AUD = (() => {
   return {
     start, update,
     setHorn(on) { horn = !!on; },
-    toggleRadio() { radioOn = !radioOn; if (radioOn && ready) { radioTimer = BEAT; radioBeat = 0; } return radioOn; },
+    toggleRadio() { radioOn = !radioOn; if (radioOn && ready) { radioTimer = BEAT; radioBeat = 0; startDrone(); } return radioOn; },
     radioOn() { return radioOn; },
     state() { return { ready, ctx: ctx ? ctx.state : 'none', rms: +lastRms.toFixed(4), horn, radio: radioOn, engine: +eGain.gain.value.toFixed(3), tyres: +tGain.gain.value.toFixed(3), wind: +wGain.gain.value.toFixed(3) }; }
   };
@@ -4208,6 +4365,7 @@ const camDrag = { on: false, yaw: 0 };
 }
 window.__orbit = (v) => { camDrag.yaw = v; return camDrag.yaw; };
 window.__truckY = () => truck.position.y;
+window.__garage = () => { renderGarage(); const e=document.getElementById('garage'); if(e) e.classList.add('on'); return Array.from(document.querySelectorAll('#gVeh button')).map(b=>b.textContent); };
 window.__openSettings = () => openSettings();
 window.__closeSettings = () => closeSettings();
 
@@ -4248,6 +4406,10 @@ function frame() {
   if (window.__simN) { for (let k = 0; k < window.__simN; k++) step(1 / 60); }
   else step(dt);
   AUD.update(dt);
+  if (window.__lc70 && window.__lc70.visible && window.__lcWheels) {
+    const spin = state.speed * dt / 0.40;
+    for (const w of window.__lcWheels) w.rotation.x -= spin;
+  }
   renderer.render(scene, camera);
   if (window.__recTrack && window.__recTrack.requestFrame) window.__recTrack.requestFrame();
   if (window.__dump) {
