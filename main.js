@@ -253,8 +253,11 @@ sun.shadow.bias = -0.0014;
 sun.shadow.normalBias = 0.022;
 sun.shadow.camera.updateProjectionMatrix();
 scene.add(sun, sun.target);
-scene.add(new THREE.HemisphereLight(0xcdb28a, 0xa4713c, 0.60));
-scene.add(new THREE.AmbientLight(0xb07a44, 0.34));
+scene.add(new THREE.HemisphereLight(0xcdb28a, 0xa4713c, 0.74));
+scene.add(new THREE.AmbientLight(0xb07a44, 0.42));
+// sky fill from the shaded side: keeps shadows dark brown instead of black, which is what
+// made a flush street still read as a trench
+scene.add(new THREE.AmbientLight(0x9fb4cc, 0.12));
 
 {
   const pmrem = new THREE.PMREMGenerator(renderer);
@@ -1154,7 +1157,7 @@ const grassField = (() => {
       const a = rand() * 6.283, rr = GRASS_R * Math.sqrt(rand());
       const x = cx + Math.cos(a) * rr, z = cz + Math.sin(a) * rr;
       const rd = roadDistance(x, z).d;
-      if (rd < 6.2 || rd > 200) continue;
+      if (rd < 8.7 || rd > 200) continue;
       const hc = terrainH(x, z);
       const avg = (terrainH(x + 6, z) + terrainH(x - 6, z) + terrainH(x, z + 6) + terrainH(x, z - 6)) * 0.25;
       const hollow = clamp((avg - hc) * 2.2, 0, 1);
@@ -2362,7 +2365,21 @@ function minaret(g, x, z, rot, S) {
   return m;
 }
 
-const tarMat = new THREE.MeshStandardMaterial({ color: 0x2b2724, roughness: 0.9, side: THREE.DoubleSide });
+const tarMat = (() => {
+  const c = document.createElement('canvas'); c.width = c.height = 64;
+  const g2 = c.getContext('2d');
+  const img = g2.createImageData(64, 64);
+  for (let i = 0; i < 64 * 64; i++) {
+    const n = 132 + Math.random() * 118;
+    img.data[i * 4] = n * 0.94; img.data[i * 4 + 1] = n * 0.97; img.data[i * 4 + 2] = n;
+    img.data[i * 4 + 3] = 255;
+  }
+  g2.putImageData(img, 0, 0);
+  const tex = new THREE.CanvasTexture(c);
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  tex.anisotropy = maxAniso;
+  return new THREE.MeshStandardMaterial({ color: 0x3f4245, map: tex, roughness: 0.94, metalness: 0, side: THREE.DoubleSide });
+})();
 function tarmacStrip(i0, metres, halfW) {
   // a street is flush with the ground it runs through. The surface is one level per
   // cross-section (the centre's ground height) and its edges ramp down onto the terrain,
@@ -2371,7 +2388,7 @@ function tarmacStrip(i0, metres, halfW) {
   const step = Math.hypot(roadSamples[j1].x - roadSamples[i0].x, roadSamples[j1].z - roadSamples[i0].z) || 1;
   const span = Math.max(3, Math.round(metres / step));
   const SK = 2.6;                      // shoulder ramp width
-  const pos = [], idx = [];
+  const pos = [], uv = [], idx = [];
   let v = 0;
   for (let k = -span; k <= span; k++) {
     const i = Math.max(1, Math.min(roadSamples.length - 2, i0 + k));
@@ -2379,12 +2396,14 @@ function tarmacStrip(i0, metres, halfW) {
     const hd2 = Math.atan2(b2.x - a2.x, b2.z - a2.z);
     const rx2 = Math.cos(hd2), rz2 = -Math.sin(hd2);
     const cx = roadSamples[i].x, cz = roadSamples[i].z;
-    const cy = terrainH(cx, cz) + 0.07;
+    const vv = k * step / 5.5;
     for (const sg of [-1, 1]) {
       const ox = cx + rx2 * sg * (halfW + SK), oz = cz + rz2 * sg * (halfW + SK);
       const ex = cx + rx2 * sg * halfW, ez = cz + rz2 * sg * halfW;
-      pos.push(ox, terrainH(ox, oz) + 0.015, oz);   // outer edge sits on the ground
-      pos.push(ex, cy, ez);                          // inner edge is the street surface
+      pos.push(ox, terrainH(ox, oz) + 0.012, oz);   // outer edge sits on the ground
+      uv.push(sg < 0 ? 0.0 : 1.0, vv);
+      pos.push(ex, terrainH(ex, ez) + 0.055, ez);    // street surface follows the ground it lies on
+      uv.push(sg < 0 ? 0.16 : 0.84, vv);
     }
     if (k > -span) {
       const q = v - 4;
@@ -2396,6 +2415,7 @@ function tarmacStrip(i0, metres, halfW) {
   }
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
   geo.setIndex(idx);
   geo.computeVertexNormals();
   const m = new THREE.Mesh(geo, tarMat);
