@@ -185,6 +185,7 @@ document.getElementById('app').appendChild(renderer.domElement);
 const maxAniso = renderer.capabilities.getMaxAnisotropy();
 
 const scene = new THREE.Scene();
+window.__scene = scene;
 const camera = new THREE.PerspectiveCamera(58, innerWidth / innerHeight, 0.5, 20000);
 
 // ============================================================ sun + sky
@@ -2557,6 +2558,8 @@ document.querySelectorAll('.btn').forEach(el => {
 
 // ============================================================ state
 const state = { x: 0, z: 0, heading: 0, speed: 0, steer: 0, pitch: 0, roll: 0, wheelSpin: 0 };
+window.__state = state;
+state.gear = 1;   // 1 = D, -1 = R
 {
   const a = roadSamples[6], b = roadSamples[26];
   state.x = a.x; state.z = a.z;
@@ -2945,6 +2948,13 @@ function applyUpgrades() {
 }
 if (elOpenBoard) elOpenBoard.addEventListener('click', () => openBoard());
 if (elOpenGarage) elOpenGarage.addEventListener('click', () => openGarage());
+function setGear(g) {
+  state.gear = g;
+  const el = document.getElementById('gear');
+  if (el) { el.textContent = g > 0 ? 'D' : 'R'; el.classList.toggle('rev', g < 0); }
+}
+{ const gb = document.getElementById('gear'); if (gb) gb.addEventListener('click', () => setGear(state.gear > 0 ? -1 : 1)); }
+addEventListener('keydown', e => { if (e.key === 'r' || e.key === 'R') setGear(state.gear > 0 ? -1 : 1); });
 { const bc = document.getElementById('bclose'); if (bc) bc.addEventListener('click', () => closeBoard()); }
 { const gc = document.getElementById('gclose'); if (gc) gc.addEventListener('click', closeGarage); }
 
@@ -2954,8 +2964,14 @@ function step(dt) {
   const steerIn = (keys.left ? 1 : 0) - (keys.right ? 1 : 0);
   const MAXSPD = 47 * (1 + 0.05 * game.eng) * (game.veh === 1 ? 0.92 : 1);
   const ACC = 9.4 * (1 + 0.06 * game.eng) * (game.veh === 1 ? 0.88 : 1);
-  if (keys.gas) state.speed += (ACC * (1 - Math.min(1, state.speed / MAXSPD) * 0.85)) * dt;
-  if (keys.brake) state.speed -= 14 * dt;
+  if (keys.gas) {
+    if (state.gear > 0) state.speed += (ACC * (1 - Math.min(1, Math.max(0, state.speed) / MAXSPD) * 0.85)) * dt;
+    else state.speed -= (ACC * 0.62 * (1 - Math.min(1, Math.max(0, -state.speed) / 9.0) * 0.85)) * dt;
+  }
+  if (keys.brake) {
+    if (state.speed > 0) state.speed = Math.max(0, state.speed - 15 * dt);
+    else if (state.speed < 0) state.speed = Math.min(0, state.speed + 15 * dt);
+  }
   if (!keys.gas && !keys.brake) state.speed -= state.speed * 0.6 * dt;
   state.speed -= state.speed * 0.05 * dt;
 
@@ -2963,7 +2979,7 @@ function step(dt) {
   const rightV = new THREE.Vector3(Math.cos(state.heading), 0, -Math.sin(state.heading));
   const slope = (terrainH(state.x + fwd.x * 6, state.z + fwd.z * 6) - terrainH(state.x - fwd.x * 6, state.z - fwd.z * 6)) / 12;
   state.speed -= slope * 9.8 * 0.4 * (1 - 0.10 * game.tyre) * dt;
-  state.speed = clamp(state.speed, -7, MAXSPD);
+  state.speed = clamp(state.speed, -9, MAXSPD);
 
   state.steer += (steerIn - state.steer) * Math.min(1, dt * 7);
   const steerRate = 0.9 * Math.min(1, Math.abs(state.speed) / 6) * (1 - Math.min(0.55, Math.abs(state.speed) / MAXSPD * 0.55));

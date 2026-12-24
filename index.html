@@ -79,6 +79,8 @@
     border:1px solid var(--line);border-radius:9px;padding:8px 11px;backdrop-filter:blur(9px);text-align:right}
   #shop button:active{background:rgba(240,182,74,.24)}
   #shop button:disabled{opacity:.42}
+  #shop #gear{min-width:34px;font-weight:800;color:var(--accent)}
+  #shop #gear.rev{color:#e2705a}
   #toast{position:absolute;left:0;right:0;top:38%;text-align:center;font-size:17px;font-weight:800;
     color:var(--accent);opacity:0;transition:opacity .5s;text-shadow:0 2px 18px rgba(0,0,0,.85)}
   #toast.on{opacity:1}
@@ -150,6 +152,7 @@
   <div id="shop">
     <button id="buyFuel">عبّي بنزين · 4000</button>
     <button id="openBoard">لوحة الشغل</button>
+    <button id="gear">D</button>
     <button id="openGarage">الكراج</button>
   </div>
   <div id="toast"></div>
