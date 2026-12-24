@@ -2008,6 +2008,7 @@ const woodMat = new THREE.MeshStandardMaterial({ color: 0x6a533a, roughness: 0.9
 const clothMats = [0x1d4356, 0x6b6252, 0x6d2c1e, 0x2a422e, 0x7a5f2c, 0x4a3f57]
   .map(c => new THREE.MeshStandardMaterial({ color: c, roughness: 0.93, side: THREE.DoubleSide }));
 const skinMat = new THREE.MeshStandardMaterial({ color: 0x5a3a26, roughness: 0.9 });
+const skinTones = [0x5a3a26, 0x6b462e, 0x7d5539].map(c => new THREE.MeshStandardMaterial({ color: c, roughness: 0.9 }));
 const robeMats = [0xd8cdb8, 0x33506f, 0xa04a32, 0x6f7551, 0xc0a983]
   .map(c => new THREE.MeshStandardMaterial({ color: c, roughness: 0.95 }));
 
@@ -2151,16 +2152,39 @@ function person(g, x, z, scl) {
   const grp = new THREE.Group();
   grp.position.set(x, y0, z);
   grp.rotation.y = rand() * 6.283;
-  const S = scl || 1;
-  const robe = new THREE.Mesh(new THREE.CylinderGeometry(0.20 * S, 0.30 * S, 1.12 * S, 7), robeMats[(rand() * robeMats.length) | 0]);
-  robe.position.y = 0.56 * S; robe.castShadow = true;
-  grp.add(robe);
-  const head = new THREE.Mesh(new THREE.SphereGeometry(0.115 * S, 7, 6), skinMat);
-  head.position.y = 1.24 * S; head.castShadow = true;
-  grp.add(head);
-  const sh = new THREE.Mesh(new THREE.BoxGeometry(0.40 * S, 0.14 * S, 0.20 * S), robeMats[(rand() * robeMats.length) | 0]);
-  sh.position.y = 1.05 * S;
-  grp.add(sh);
+  const S = (scl || 1) * (0.94 + rand() * 0.14);
+  const tall = 0.96 + rand() * 0.10;
+  const robeMat = robeMats[(rand() * robeMats.length) | 0];
+  const clothMat = clothMats[(rand() * clothMats.length) | 0];
+  const sk = skinTones[(rand() * skinTones.length) | 0];
+  // boubou / robe
+  const robe = new THREE.Mesh(new THREE.CylinderGeometry(0.19 * S, 0.30 * S, 1.10 * S * tall, 8), robeMat);
+  robe.position.y = 0.55 * S * tall; robe.castShadow = true; grp.add(robe);
+  // shoulders
+  const sh = new THREE.Mesh(new THREE.BoxGeometry(0.40 * S, 0.13 * S, 0.21 * S), robeMat);
+  sh.position.y = 1.06 * S * tall; sh.castShadow = true; grp.add(sh);
+  // arms with hands
+  const armGeo = new THREE.CylinderGeometry(0.052 * S, 0.044 * S, 0.52 * S, 6);
+  [-1, 1].forEach(sd => {
+    const a = new THREE.Mesh(armGeo, clothMat);
+    a.position.set(sd * 0.215 * S, 0.80 * S * tall, 0.015 * S);
+    a.rotation.z = sd * 0.09; a.castShadow = true; grp.add(a);
+    const hand = new THREE.Mesh(new THREE.SphereGeometry(0.050 * S, 6, 5), sk);
+    hand.position.set(sd * 0.235 * S, 0.545 * S * tall, 0.03 * S); grp.add(hand);
+  });
+  // neck and head
+  const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.043 * S, 0.048 * S, 0.08 * S, 6), sk);
+  neck.position.y = 1.15 * S * tall; grp.add(neck);
+  const head = new THREE.Mesh(new THREE.SphereGeometry(0.104 * S, 10, 8), sk);
+  head.position.y = 1.255 * S * tall; head.castShadow = true; grp.add(head);
+  // kufi cap or a wound turban
+  if (rand() < 0.55) {
+    const cap = new THREE.Mesh(new THREE.SphereGeometry(0.107 * S, 10, 6, 0, 6.283, 0, Math.PI * 0.55), clothMat);
+    cap.position.y = 1.285 * S * tall; grp.add(cap);
+  } else {
+    const turban = new THREE.Mesh(new THREE.TorusGeometry(0.103 * S, 0.037 * S, 6, 12), robeMat);
+    turban.position.y = 1.30 * S * tall; turban.rotation.x = Math.PI / 2; turban.castShadow = true; grp.add(turban);
+  }
   g.add(grp);
 }
 
