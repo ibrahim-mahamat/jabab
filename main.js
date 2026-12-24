@@ -3115,8 +3115,24 @@ if (wheelEl) {
   wheelEl.addEventListener('pointercancel', wheelEnd);
   wheelEl.addEventListener('pointerleave', wheelEnd);
 }
+// steering is two buttons again, as he asked: hold to wind the lock on, let go and it centres
+const steerBtn = { l: false, r: false };
+for (const k of ['l', 'r']) {
+  const el = document.getElementById('st' + k);
+  if (!el) continue;
+  const on = (e) => { e.preventDefault(); steerBtn[k] = true; el.classList.add('on'); };
+  const off = () => { steerBtn[k] = false; el.classList.remove('on'); };
+  el.addEventListener('pointerdown', on);
+  el.addEventListener('pointerup', off);
+  el.addEventListener('pointercancel', off);
+  el.addEventListener('pointerleave', off);
+}
 function updateWheel(dt) {
-  if (!wheelDrag) {
+  const btn = (steerBtn.r ? 1 : 0) - (steerBtn.l ? 1 : 0);
+  if (btn !== 0) {
+    wheelRot = Math.max(-WHEEL_MAX, Math.min(WHEEL_MAX, wheelRot + btn * dt * 3.6));
+    wheelPaint();
+  } else if (!wheelDrag) {
     wheelRot += (0 - wheelRot) * Math.min(1, dt * 7);
     if (Math.abs(wheelRot) < 0.004) wheelRot = 0;
     wheelPaint();
@@ -4020,6 +4036,7 @@ window.__front = true;
 
 // debug: drive the sim and the renderer on demand (headless test harness)
 window.__step = (n) => { for (let i = 0; i < (n || 1); i++) step(1 / 60); };
+window.__wheel = (dt) => updateWheel(dt || 1 / 60);
 window.__prof = (n) => { n = n || 40; let ts = 0, tr = 0; for (let i = 0; i < n; i++) { const a = performance.now(); step(1 / 60); const b = performance.now(); renderer.render(scene, camera); const c2 = performance.now(); ts += b - a; tr += c2 - b; } return { step: +(ts / n).toFixed(2), render: +(tr / n).toFixed(2), calls: renderer.info.render.calls, tris: renderer.info.render.triangles }; };
 window.__keys = keys;
 window.__gas = (on) => { keys.gas = !!on; return keys.gas; };
