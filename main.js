@@ -946,7 +946,7 @@ function makeRoadTexture() {
     d[i] += n; d[i + 1] += n * 0.95; d[i + 2] += n * 0.85;
   }
   g.putImageData(img, 0, 0);
-  for (const cx of [w * 0.29, w * 0.71]) {
+  for (const cx of [w * 0.33, w * 0.67]) {
     const grad = g.createLinearGradient(cx - 30, 0, cx + 30, 0);
     grad.addColorStop(0, 'rgba(108,88,70,0)');
     grad.addColorStop(0.5, 'rgba(58,42,30,0.80)');
@@ -981,7 +981,7 @@ function makeRoadTexture() {
   return t;
 }
 {
-  const halfW = 3.6;
+  const halfW = 2.95;
   const ACROSS = 7;
   const verts = [], uvs = [], idx = [], surfs = [];
   const edgeNoise = (i, k) => {
@@ -2600,7 +2600,7 @@ function buildTown(frac, size) {
   // the three big towns have a tarmac street through them; the north stays dirt
   {
     const paved = Math.abs(frac - 0.985) < 0.01 || Math.abs(frac - 0.62) < 0.01 || Math.abs(frac - 0.865) < 0.01;
-    tarmacStrip(i, 150, 5.4, paved ? tarMat : dirtStreetMat);
+    tarmacStrip(i, 150, 4.3, paved ? tarMat : dirtStreetMat);
   }
   // petrol station out past the market
   {
@@ -2855,7 +2855,7 @@ const TRAFFIC = (() => {
   for (let i = 0; i < COUNT; i++) {
     const dir = i % 2 === 0 ? 1 : -1;
     const kind = rand() < 0.35 ? 1 : 0;
-    const lane0 = (dir > 0 ? 1 : -1) * (2.4 + rand() * 0.5);
+    const lane0 = (dir > 0 ? 1 : -1) * (1.55 + rand() * 0.45);
     cars.push({
       s: ((i + 0.5) / COUNT) * N,
       dir: dir,
