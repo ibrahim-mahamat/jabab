@@ -237,7 +237,7 @@ renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 2));
 renderer.setSize(innerWidth, innerHeight);
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
-renderer.toneMappingExposure = 0.94;
+renderer.toneMappingExposure = 1.18;
 renderer.setClearColor(0xe8d3b6, 1);
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -253,7 +253,7 @@ window.__cam = camera;
 // a 19.5 degree sun is late afternoon: the frontages shade the whole street and Chad reads as
 // dusk. Chad is 8 to 23 north, so the sun is high most of the day. 58 degrees lights the street
 // and the disc in the sky is now the light that is actually doing the lighting.
-const SUN_EL = 58 * Math.PI / 180, SUN_AZ = 236 * Math.PI / 180;
+const SUN_EL = 58 * Math.PI / 180, SUN_AZ = 205 * Math.PI / 180;
 const sunDir = new THREE.Vector3(
   Math.cos(SUN_EL) * Math.sin(SUN_AZ), Math.sin(SUN_EL), -Math.cos(SUN_EL) * Math.cos(SUN_AZ)
 ).normalize();
@@ -262,8 +262,8 @@ const LITE = new URLSearchParams(location.search).has('lite');
 const CAPMODE = new URLSearchParams(location.search).has('cap');
 const skyUniforms = {
   uSun: { value: sunDir },
-  uZenith: { value: new THREE.Color(0x14488f) },
-  uHorizon: { value: new THREE.Color(0xc9c4ba) },
+  uZenith: { value: new THREE.Color(0x2c6bb0) },
+  uHorizon: { value: new THREE.Color(0xd8d2c2) },
   uGround: { value: new THREE.Color(0xc2a37a) },
   uTime: { value: 0 },
   uNoCloud: { value: 0 }
@@ -302,9 +302,9 @@ sky.frustumCulled = false;
 scene.add(sky);
 if (new URLSearchParams(location.search).has('nosky')) sky.visible = false;
 
-scene.fog = new THREE.FogExp2(0xc3a173, 0.00009);
+scene.fog = new THREE.FogExp2(0xcdb58f, 0.00009);
 
-const sun = new THREE.DirectionalLight(0xffc286, 2.95);
+const sun = new THREE.DirectionalLight(0xffd0a0, 3.35);
 sun.castShadow = true;
 const SM = CAPMODE ? 1024 : 4096;
 sun.shadow.mapSize.set(SM, SM);
@@ -316,8 +316,8 @@ sun.shadow.bias = -0.0014;
 sun.shadow.normalBias = 0.022;
 sun.shadow.camera.updateProjectionMatrix();
 scene.add(sun, sun.target);
-scene.add(new THREE.HemisphereLight(0xcdb28a, 0xa4713c, 0.74));
-scene.add(new THREE.AmbientLight(0xb07a44, 0.42));
+scene.add(new THREE.HemisphereLight(0xd8c49a, 0xa4713c, 1.02));
+scene.add(new THREE.AmbientLight(0xb98a52, 0.52));
 // sky fill from the shaded side: keeps shadows dark brown instead of black, which is what
 // made a flush street still read as a trench
 scene.add(new THREE.AmbientLight(0x9fb4cc, 0.12));
@@ -1333,6 +1333,9 @@ function makeRoadTexture() {
         float sMix = smoothstep(0.30, 0.70, vSurf);
         float sandW = smoothstep(770.0, 690.0, vWZ) * smoothstep(60.0, 150.0, vWZ);
         base *= mix(vec3(1.26, 1.00, 0.74), vec3(1.0), sMix);   // dirt reads clay, not grey
+        // the dirt track was reading as a dark wet band against the pale town street it runs
+        // out of. it is a compacted sand track, so it takes the street's tone, not a darker one.
+        base = mix(base, vec3(0.60, 0.485, 0.35) * (0.80 + 0.40 * vnoise(vec2(u * 12.0, vRoadUv.y * 30.0))), (1.0 - sMix) * 0.55);
         base = mix(base, base * vec3(1.22, 1.12, 0.94), sandW * (1.0 - sMix));  // sand track through Ennedi
         base = mix(base, tar, sMix);
         base *= vec3(1.05, 0.985, 0.90);   // lift the whole surface toward warm clay
