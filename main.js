@@ -835,13 +835,10 @@ function buildTerrainGrid(gridN, size, hArr, colorSrc, roadFlatten, detailScale,
         vec3 base = texture2D(map, vMapUv).rgb;
         // latitude bands over kilometres, not at a line: pale sand in the north, clay Sahel
         // through the middle, darker and greener soil in the south
-        {
-          float latN = smoothstep(1200.0, 4600.0, vWPos.z);
-          float latS = smoothstep(-1200.0, -4600.0, vWPos.z);
-          vec3 latTint = mix(vec3(1.0), vec3(1.13, 1.05, 0.89), latN);
-          latTint = mix(latTint, vec3(0.88, 0.94, 0.87), latS);
-          base *= latTint;
-        }
+        float latN = smoothstep(1500.0, 5600.0, vWPos.z);
+        float latS = smoothstep(-1500.0, -5600.0, vWPos.z);
+        base *= mix(vec3(1.0), vec3(1.12, 1.05, 0.90), latN);
+        base *= mix(vec3(1.0), vec3(0.90, 0.97, 0.90), latS);
         vec3 alt = texture2D(map, vec2(vMapUv.x * 0.37 + 0.21, vMapUv.y * 1.63 + 0.43)).rgb;
         base = mix(base, alt, 0.38);
         base = mix(vec3(dot(base, vec3(0.299,0.587,0.114))) * vec3(1.10, 1.00, 0.86), base, 0.30);
@@ -855,6 +852,15 @@ function buildTerrainGrid(gridN, size, hArr, colorSrc, roadFlatten, detailScale,
         float damp = smoothstep(0.55, 0.30, texture2D(uDetail, vWPos.xz * 0.0075 + vec2(0.71, 0.19)).g);
         float luma = dot(base, vec3(0.299, 0.587, 0.114));
         base = vec3(0.41, 0.30, 0.21) * (0.55 + 0.85 * luma);
+        // the band has to be laid down AFTER the palette collapse above, or the single brown
+        // hue it writes overwrites it and the whole 18 000 m drive reads as one colour.
+        {
+          vec3 northSoil = vec3(0.700, 0.585, 0.410);
+          vec3 southSoil = vec3(0.300, 0.292, 0.180);
+          vec3 bandC = mix(vec3(0.470, 0.330, 0.215), northSoil, latN);
+          bandC = mix(bandC, southSoil, latS);
+          base = mix(base, bandC * (0.55 + 0.85 * luma), 0.72);
+        }
         {
           float rw = clamp(vReg.x + sandM + vReg.z, 0.0, 1.0);
           vec3 regC = vec3(0.0);
@@ -880,6 +886,8 @@ function buildTerrainGrid(gridN, size, hArr, colorSrc, roadFlatten, detailScale,
         base = mix(base, base * vec3(1.04, 1.00, 0.94), crust * 0.30 * crustK);
         base = mix(base, base * vec3(0.78, 0.72, 0.68), damp * 0.60);
         vec3 fadeC = mix(vec3(0.56, 0.44, 0.30), vec3(0.72, 0.57, 0.38), sandM);
+        fadeC = mix(fadeC, vec3(0.76, 0.64, 0.46), latN * 0.85);
+        fadeC = mix(fadeC, vec3(0.40, 0.39, 0.26), latS * 0.85);
         base = mix(base, fadeC, smoothstep(85.0, 360.0, length(vViewPosition)) * mix(0.34, 0.46, sandM));
         float dA = texture2D(uDetail, vWPos.xz * 0.0055).r;
         float dB = texture2D(uDetail, vWPos.xz * 0.031).g;
@@ -919,6 +927,14 @@ function buildTerrainGrid(gridN, size, hArr, colorSrc, roadFlatten, detailScale,
         base = mix(base, base * vec3(0.94, 0.92, 0.92), dustW * 0.30);
         base = mix(base, base * vec3(1.04, 1.00, 0.96), smoothstep(0.86, 1.0, texture2D(uDetail, vWPos.xz * 0.09).g) * dustW * 0.25);
         ${rockLine}
+        // rockLine above writes one red-brown over the whole surface at 78 per cent. both
+        // ground meshes are built with rock:true, so that line is what was flattening the
+        // latitude band even after it was applied. the band goes back on top of it here.
+        {
+          vec3 band2 = mix(vec3(0.470, 0.330, 0.215), vec3(0.700, 0.585, 0.410), latN);
+          band2 = mix(band2, vec3(0.300, 0.292, 0.180), latS);
+          base = mix(base, band2 * (0.55 + 0.85 * luma), 0.66);
+        }
         diffuseColor.rgb *= base;
         totalEmissiveRadiance += base * clamp(sandM, 0.0, 1.0) * 0.20;
       `)
@@ -2373,8 +2389,13 @@ const wallNor = (() => {
   t.anisotropy = maxAniso;
   return t;
 })();
-const mudMat = new THREE.MeshStandardMaterial({ map: townTex, normalMap: wallNor, normalScale: new THREE.Vector2(0.5, 0.5), color: 0xc9a985, roughness: 0.97 });
-const mudMat2 = new THREE.MeshStandardMaterial({ map: townTex, normalMap: wallNor, normalScale: new THREE.Vector2(0.7, 0.7), color: 0xab8b6b, roughness: 0.98 });
+const mudTones = [
+  [0xdccaaa, 0xc3ac8b],   // north: brick bleached pale by the desert sun
+  [0xc9a985, 0xab8b6b],   // middle: the standard Sahel ochre
+  [0xac8560, 0x8b684a],   // south: red-brown, darker mud from the wet season
+];
+let mudMat = new THREE.MeshStandardMaterial({ map: townTex, normalMap: wallNor, normalScale: new THREE.Vector2(0.5, 0.5), color: 0xc9a985, roughness: 0.97 });
+let mudMat2 = new THREE.MeshStandardMaterial({ map: townTex, normalMap: wallNor, normalScale: new THREE.Vector2(0.7, 0.7), color: 0xab8b6b, roughness: 0.98 });
 // walls vary building to building, but only a handful of shared materials so the merge stays cheap
 const wallMats = [0xc9a985, 0xd6c1a0, 0xb2906c, 0x9c7f62, 0xcbb18d, 0xa8845f].map(c =>
   new THREE.MeshStandardMaterial({ map: townTex, normalMap: wallNor, normalScale: new THREE.Vector2(0.55, 0.55), color: c, roughness: 0.97 }));
@@ -2832,6 +2853,13 @@ function tarmacStrip(i0, metres, halfW, mat) {
 }
 
 function buildTown(frac, size) {
+  // each town gets its own pair of mud materials, so the north reads bleached and the
+  // south reads dark and red instead of all seven sharing one palette
+  {
+    const tone = mudTones[frac < 0.32 ? 0 : (frac < 0.78 ? 1 : 2)];
+    mudMat = new THREE.MeshStandardMaterial({ map: townTex, normalMap: wallNor, normalScale: new THREE.Vector2(0.5, 0.5), color: tone[0], roughness: 0.97 });
+    mudMat2 = new THREE.MeshStandardMaterial({ map: townTex, normalMap: wallNor, normalScale: new THREE.Vector2(0.7, 0.7), color: tone[1], roughness: 0.98 });
+  }
   const i = Math.max(4, Math.min(roadSamples.length - 5, Math.floor(roadSamples.length * frac)));
   const a = roadSamples[i], b = roadSamples[i + 2];
   const hd = Math.atan2(b.x - a.x, b.z - a.z);
@@ -3555,7 +3583,11 @@ window.__state = state;
 state.gear = 1;   // 1 = D, -1 = R
 state.gn = 1;     // manual gear number 1..4
 {
-  const a = roadSamples[6], b = roadSamples[26];
+  // start inside the first town, on the centreline, facing down the street. the old spawn was
+  // roadSamples[6], thirty metres into an empty desert plain with the nearest house 500 m out:
+  // on a phone that reads as a dead world, no houses, no road, nothing to look at.
+  const __si = Math.max(2, Math.min(roadSamples.length - 10, Math.round(0.030 * (roadSamples.length - 1))));
+  const a = roadSamples[__si], b = roadSamples[__si + 8];
   state.x = a.x; state.z = a.z;
   state.heading = Math.atan2(b.x - a.x, b.z - a.z);
   // put him back where he stopped, not at the start of the road (read here: the save object is
@@ -4893,6 +4925,7 @@ window.__front = true;
     const px = state.x + Math.sin(a0) * 2.25, pz = state.z + Math.cos(a0) * 2.25;
     const drv = frontDriver(px, pz, a0 + Math.PI * 0.55);
     g.add(drv);
+    drv.visible = false;   // he is in the cab, not standing beside the truck in the menu frame
     window.__driver = drv;
     // he may have tapped start before this line ran (the button is wired above the driver is
     // built), in which case the handler had nothing to hide and the figure stayed in the road
