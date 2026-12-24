@@ -221,9 +221,9 @@ const skyMat = new THREE.ShaderMaterial({
     col += vec3(1.0,0.58,0.26) * pow(sd, 22.0) * 0.13;
     col += vec3(1.0,0.76,0.48) * pow(sd, 260.0) * 0.10;
     col += vec3(1.0,0.94,0.82) * smoothstep(0.99980, 0.99994, sd) * 1.1;
-    vec2 cp = d.xz / max(up, 0.055) * 0.42 + vec2(uTime * 0.0035, uTime * 0.0012);
+    vec2 cp = d.xz / max(up, 0.22) * 0.42 + vec2(uTime * 0.0035, uTime * 0.0012);
     float c = mix(fbm(cp * 1.35), 0.35, uNoCloud);
-    c = smoothstep(0.58, 0.9, c) * smoothstep(0.0, 0.25, up);
+    c = smoothstep(0.58, 0.9, c) * smoothstep(0.10, 0.34, up);
     vec3 cloudCol = mix(vec3(0.99,0.90,0.80), vec3(1.0,0.74,0.52), pow(sd, 1.6));
     col = mix(col, cloudCol, c * 0.5);
     float haze = exp(-abs(up) * 11.0);
@@ -2370,7 +2370,7 @@ for (const tf of [0.030, 0.160, 0.355, 0.720, 0.985]) buildTown(tf, 1.05);
 
 // ============================================================ dust
 const dust = (() => {
-  const MAX = 900;
+  const MAX = 380;
   const pos = new Float32Array(MAX * 3), life = new Float32Array(MAX).fill(1), size = new Float32Array(MAX);
   const vel = new Float32Array(MAX * 3);
   for (let i = 0; i < MAX; i++) pos[i * 3 + 1] = -999;
@@ -2382,21 +2382,23 @@ const dust = (() => {
     transparent: true, depthWrite: false, blending: THREE.NormalBlending,
     uniforms: { uColor: { value: new THREE.Color(0xc0a077) }, uPale: { value: new THREE.Color(0xd9c2a0) } },
     vertexShader: `
-      attribute float aLife; attribute float aSize; varying float vLife;
+      attribute float aLife; attribute float aSize; varying float vLife; varying float vNear;
       void main(){
         vLife = aLife;
         vec4 mv = modelViewMatrix * vec4(position, 1.0);
-        gl_PointSize = aSize * (430.0 / max(-mv.z, 1.0)) * (0.70 + aLife * 1.55);
+        float d = max(-mv.z, 1.0);
+        gl_PointSize = min(aSize * (300.0 / d) * (0.65 + aLife * 1.25), 110.0);
+        vNear = smoothstep(2.0, 9.0, d);
         gl_Position = projectionMatrix * mv;
       }`,
     fragmentShader: `
-      varying float vLife; uniform vec3 uColor; uniform vec3 uPale;
+      varying float vLife; varying float vNear; uniform vec3 uColor; uniform vec3 uPale;
       void main(){
         float r = length(gl_PointCoord - vec2(0.5));
         float a = smoothstep(0.5, 0.08, r);
         float fade = smoothstep(0.0, 0.09, vLife) * (1.0 - smoothstep(0.28, 1.0, vLife));
         vec3 col = mix(uColor, uPale, smoothstep(0.0, 0.75, vLife));
-        float al = a * fade * 0.24;
+        float al = a * fade * 0.085 * vNear;
         if (al < 0.003) discard;
         gl_FragColor = vec4(col, al);
       }`
@@ -2411,11 +2413,11 @@ const dust = (() => {
       pos[i * 3] = x + (Math.random() - 0.5) * 0.8;
       pos[i * 3 + 1] = y + Math.random() * 0.3;
       pos[i * 3 + 2] = z + (Math.random() - 0.5) * 0.8;
-      vel[i * 3] = (Math.random() - 0.5) * 2.4 + (fx || 0) * spd * 0.30;
+      vel[i * 3] = (Math.random() - 0.5) * 1.8 + (fx || 0) * spd * 0.18;
       vel[i * 3 + 1] = 0.45 + Math.random() * 0.7;
-      vel[i * 3 + 2] = (Math.random() - 0.5) * 2.4 + (fz || 0) * spd * 0.30;
+      vel[i * 3 + 2] = (Math.random() - 0.5) * 1.8 + (fz || 0) * spd * 0.18;
       life[i] = 0;
-      size[i] = 0.9 + Math.random() * 1.7;
+      size[i] = 0.55 + Math.random() * 0.85;
     },
     update(dt, wind) {
       for (let i = 0; i < MAX; i++) {
@@ -2541,12 +2543,13 @@ addEventListener('keyup', e => {
 });
 document.querySelectorAll('.btn').forEach(el => {
   const k = el.dataset.k;
-  const on = e => { e.preventDefault(); keys[k] = true; el.classList.add('on'); };
-  const off = e => { e.preventDefault(); keys[k] = false; el.classList.remove('on'); };
+  const on = e => { e.preventDefault(); keys[k] = true; el.classList.add('on');
+    try { el.setPointerCapture(e.pointerId); } catch (err) {} };
+  const off = e => { e.preventDefault(); keys[k] = false; el.classList.remove('on');
+    try { if (el.hasPointerCapture && el.hasPointerCapture(e.pointerId)) el.releasePointerCapture(e.pointerId); } catch (err) {} };
   el.addEventListener('pointerdown', on);
   el.addEventListener('pointerup', off);
   el.addEventListener('pointercancel', off);
-  el.addEventListener('pointerleave', off);
 });
 
 // ============================================================ state
@@ -2799,7 +2802,7 @@ function makeOffers(from) {
     const d = Math.hypot(b.x - a.x, b.z - a.z);
     const c = CARGOS[(Math.random() * CARGOS.length) | 0];
     const pay = Math.round((3200 + d * 3.0) * c[1] * (1 + 0.25 * game.up) * (1 + 0.08 * game.eng) * vehPay() / 500) * 500;
-    return { cargo: c[0], from, to, dist: d, payout: pay, limit: Math.max(55, d / 17 + 28) };
+    return { cargo: c[0], from, to, dist: d, payout: pay, limit: Math.max(45, d / 22 + 26) };
   });
 }
 
@@ -2946,8 +2949,8 @@ function step(dt) {
   const t = clock.elapsedTime;
 
   const steerIn = (keys.left ? 1 : 0) - (keys.right ? 1 : 0);
-  const MAXSPD = 40 * (1 + 0.05 * game.eng) * (game.veh === 1 ? 0.92 : 1);
-  const ACC = 7.2 * (1 + 0.06 * game.eng) * (game.veh === 1 ? 0.88 : 1);
+  const MAXSPD = 47 * (1 + 0.05 * game.eng) * (game.veh === 1 ? 0.92 : 1);
+  const ACC = 9.4 * (1 + 0.06 * game.eng) * (game.veh === 1 ? 0.88 : 1);
   if (keys.gas) state.speed += (ACC * (1 - Math.min(1, state.speed / MAXSPD) * 0.85)) * dt;
   if (keys.brake) state.speed -= 14 * dt;
   if (!keys.gas && !keys.brake) state.speed -= state.speed * 0.6 * dt;
@@ -3010,13 +3013,13 @@ function step(dt) {
   }
   const dusty = state.surf === 0;
   if (Math.abs(state.speed) > 1.2 && dusty) {
-    const n = Math.min(7, Math.ceil(Math.abs(state.speed) / 4.0));
+    const n = Math.min(3, Math.ceil(Math.abs(state.speed) / 9.0));
     for (let i = 0; i < n; i++) {
       const side = i % 2 === 0 ? 1 : -1;
       dust.spawn(state.x + fwd.x * 3.6 + rightV.x * side * 0.80, gy + 0.35,
                  state.z + fwd.z * 3.6 + rightV.z * side * 0.80, state.speed, fwd.x, fwd.z);
     }
-    if (Math.abs(state.speed) > 9 && Math.random() < 0.5) {
+    if (Math.abs(state.speed) > 14 && Math.random() < 0.25) {
       dust.spawn(state.x + fwd.x * 4.6 + (Math.random() - 0.5) * 2.2, gy + 0.55,
                  state.z + fwd.z * 4.6 + (Math.random() - 0.5) * 2.2, state.speed, fwd.x, fwd.z);
     }
