@@ -1196,6 +1196,7 @@ const grassField = (() => {
   seed = __seedPreGrass; // grass must not shift the random stream that lays out the towns
 }
 let grassAnchorX = (roadSamples[6] || { x: 0 }).x, grassAnchorZ = (roadSamples[6] || { z: 0 }).z;
+const ROCKS = [];
 function scatter(geo, mat, count, minRoad, sMin, sMax, cast, skipCanyon) {
   const inst = new THREE.InstancedMesh(geo, mat, count);
   const m = new THREE.Matrix4(), q = new THREE.Quaternion(), sc = new THREE.Vector3(), p = new THREE.Vector3();
@@ -1212,6 +1213,7 @@ function scatter(geo, mat, count, minRoad, sMin, sMax, cast, skipCanyon) {
     sc.set(s * (0.85 + rand() * 0.4), s * (0.55 + rand() * 0.55), s * (0.85 + rand() * 0.4));
     m.compose(p, q, sc);
     inst.setMatrixAt(kept++, m);
+    if (geo.type === 'DodecahedronGeometry' && s > 0.85) ROCKS.push({ x: x, z: z, r: s * 0.95 });
   }
   inst.count = kept;
   inst.castShadow = !!cast;
@@ -1261,6 +1263,7 @@ function rubbleField(count, sLo, sHi, rMin, rMax, sMin, sMax, tintA, tintB) {
     sc.set(s * (0.8 + rand() * 0.5), s * (0.55 + rand() * 0.5), s * (0.8 + rand() * 0.5));
     m.compose(p, q, sc);
     inst.setMatrixAt(n2, m);
+    if (s > 1.05) ROCKS.push({ x: x, z: z, r: s * 0.90 });
     cc.copy(ca).lerp(cb, rand());
     inst.setColorAt(n2, cc);
     n2++;
@@ -2979,6 +2982,19 @@ function step(dt) {
   const lim = HALF - 80;
   state.x = clamp(state.x, -lim, lim);
   state.z = clamp(state.z, -lim, lim);
+  for (let ri = 0; ri < ROCKS.length; ri++) {
+    const rk = ROCKS[ri];
+    const dx = state.x - rk.x, dz = state.z - rk.z;
+    if (dx > 8 || dx < -8 || dz > 8 || dz < -8) continue;
+    const dd = Math.hypot(dx, dz), need = rk.r + 0.95;
+    if (dd < need) {
+      const nx = dd > 0.001 ? dx / dd : 1, nz = dd > 0.001 ? dz / dd : 0;
+      state.x = rk.x + nx * need;
+      state.z = rk.z + nz * need;
+      state.speed = state.speed > 0 ? Math.min(state.speed * 0.20, 2.2) : Math.max(state.speed, -1.2);
+      window.__hitRock = (window.__hitRock || 0) + 1;
+    }
+  }
   updateGame(dt);
 
   let gy = terrainH(state.x, state.z);
