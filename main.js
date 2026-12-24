@@ -2963,9 +2963,9 @@ function step(dt) {
 
   const steerIn = (keys.left ? 1 : 0) - (keys.right ? 1 : 0);
   const MAXSPD = 56 * (1 + 0.05 * game.eng) * (game.veh === 1 ? 0.92 : 1);
-  const ACC = 12.6 * (1 + 0.06 * game.eng) * (game.veh === 1 ? 0.88 : 1);
+  const ACC = 9.8 * (1 + 0.06 * game.eng) * (game.veh === 1 ? 0.88 : 1);
   if (keys.gas) {
-    if (state.gear > 0) state.speed += (ACC * (1 - Math.pow(Math.min(1, Math.max(0, state.speed) / MAXSPD), 2.1) * 0.92)) * dt;
+    if (state.gear > 0) state.speed += (ACC * (1 - Math.pow(Math.min(1, Math.max(0, state.speed) / MAXSPD), 1.45) * 0.90)) * dt;
     else state.speed -= (ACC * 0.62 * (1 - Math.min(1, Math.max(0, -state.speed) / 9.0) * 0.85)) * dt;
   }
   if (keys.brake) {
@@ -2973,7 +2973,7 @@ function step(dt) {
     else if (state.speed < 0) state.speed = Math.min(0, state.speed + 15 * dt);
   }
   if (!keys.gas && !keys.brake) state.speed -= state.speed * 0.6 * dt;
-  state.speed -= state.speed * 0.05 * dt;
+  state.speed -= state.speed * 0.02 * dt;
 
   const fwd = new THREE.Vector3(Math.sin(state.heading), 0, Math.cos(state.heading));
   const rightV = new THREE.Vector3(Math.cos(state.heading), 0, -Math.sin(state.heading));
