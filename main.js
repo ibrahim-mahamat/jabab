@@ -3408,7 +3408,9 @@ state.gn = 1;     // manual gear number 1..4
   let __sv = {};
   try { __sv = JSON.parse(localStorage.getItem('tchadi_v1') || '{}') || {}; } catch (e) { __sv = {}; }
   if (isFinite(__sv.x) && isFinite(__sv.z) && Math.hypot(__sv.x, __sv.z) > 1) {
-    state.x = Number(__sv.x); state.z = Number(__sv.z);
+    const lim2 = HALF * 0.92;
+    state.x = clamp(Number(__sv.x), -lim2, lim2);
+    state.z = clamp(Number(__sv.z), -lim2, lim2);
     if (isFinite(__sv.hd)) state.heading = Number(__sv.hd);
   }
 }
@@ -3475,7 +3477,7 @@ const game = {
   tyre: Math.min(3, Number(_saved.tyre) || 0),
   paint: Number(_saved.paint) || 0,
   cloth: Number(_saved.cloth) || 0,
-  veh: Number(_saved.veh) || 0,
+  veh: [0, 1, 2].indexOf(Number(_saved.veh)) >= 0 ? Number(_saved.veh) : 0,
   vehOwned: Number(_saved.vehOwned) || 0,
   job: (_saved.job && typeof _saved.job === 'object' && _saved.job.to != null) ? _saved.job : null,
   offers: null, inTown: false, late: false, tick: 0,
@@ -4314,7 +4316,10 @@ const AUD = (() => {
     const thr = (typeof keys !== 'undefined' && keys.gas) ? 1 : 0;
     const brk = (typeof keys !== 'undefined' && keys.brake) ? 1 : 0;
     const rpmTarget = 760 + spd * 44 + thr * 1050;
-    window.__rpm = (window.__rpm || 760) + (rpmTarget - window.__rpm) * Math.min(1, dt * (thr ? 5.5 : 3.0));
+    // the first call has no stored rpm: seed it, or the smoothing below is NaN and the
+    // audio params get non-finite values (which throws and kills the engine sound)
+    if (!isFinite(window.__rpm)) window.__rpm = 760;
+    window.__rpm += (rpmTarget - window.__rpm) * Math.min(1, (dt || 0.016) * (thr ? 5.5 : 3.0));
     const rpm = window.__rpm;
     const fire = Math.max(12, rpm / 30);          // four cylinders: one firing per 30 rpm
     e1.frequency.setTargetAtTime(fire, ctx.currentTime, 0.05);
@@ -4470,6 +4475,17 @@ function frame() {
   if (window.__simN) { for (let k = 0; k < window.__simN; k++) step(1 / 60); }
   else step(dt);
   AUD.update(dt);
+  {
+    // one body, always: whichever vehicle he owns is visible, and if the model has not finished
+    // loading yet the procedural body stands in for it, so he can never be left with no truck
+    const v = game.veh | 0;
+    const haveLC = !!window.__lc70;
+    if (window.__hiluxBody) window.__hiluxBody.visible = !(v === 2 && haveLC);
+    if (haveLC) window.__lc70.visible = v === 2;
+    if (window.__vehBox) window.__vehBox.visible = v === 1;
+    hilux.body.visible = !window.__hiluxBody;
+    if (window.__driver && !window.__front) window.__driver.visible = false;
+  }
   if (window.__lc70 && window.__lc70.visible && window.__lcWheels) {
     const spin = state.speed * dt / 0.40;
     for (const w of window.__lcWheels) w.rotation.x -= spin;
@@ -4628,6 +4644,9 @@ window.__front = true;
     const drv = frontDriver(px, pz, a0 + Math.PI * 0.55);
     g.add(drv);
     window.__driver = drv;
+    // he may have tapped start before this line ran (the button is wired above the driver is
+    // built), in which case the handler had nothing to hide and the figure stayed in the road
+    if (!window.__front) drv.visible = false;
   }
 
 }
@@ -4648,6 +4667,8 @@ window.__front = true;
 
 // the front screen's standing driver belongs to the front screen only
 window.__hideDriver = () => { if (window.__driver) window.__driver.visible = false; };
+setTimeout(() => { if (!window.__front && window.__driver) window.__driver.visible = false; }, 1200);
+setTimeout(() => { if (!window.__front && window.__driver) window.__driver.visible = false; }, 3000);
 // debug: drive the sim and the renderer on demand (headless test harness)
 window.__step = (n) => { for (let i = 0; i < (n || 1); i++) step(1 / 60); };
 window.__wheel = (dt) => updateWheel(dt || 1 / 60);
