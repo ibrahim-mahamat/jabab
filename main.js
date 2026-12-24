@@ -2906,6 +2906,12 @@ const camPos = new THREE.Vector3(), camLook = new THREE.Vector3();
   camLook.copy(truck.position).add(new THREE.Vector3(0, 1.30, 0));
   camera.position.copy(camPos);
   camera.lookAt(camLook);
+  if (window.__front) {
+    const tt = performance.now() / 1000;
+    const a = state.heading + 0.9 + Math.sin(tt * 0.16) * 0.7;
+    camera.position.set(state.x + Math.sin(a) * 8.4, gy + 2.45, state.z + Math.cos(a) * 8.4);
+    camera.lookAt(state.x, gy + 1.05, state.z);
+  }
   if (window.__dbg) {
     const v = truck.position.clone(); v.y += 1.0; v.project(camera);
     window.__dbg.textContent += '\nndc ' + v.x.toFixed(2) + ' ' + v.y.toFixed(2) + ' ' + v.z.toFixed(3) + ' hdg ' + state.heading.toFixed(2);
@@ -3043,7 +3049,7 @@ function updateGame(dt) {
     game.late = false;
     game.offers = makeOffers(game.idx);
     persist();
-    setTimeout(() => { if (!game.job && !window.__noBoard) openBoard(); }, 1500);
+    setTimeout(() => { if (!game.job && !window.__noBoard && !window.__front) openBoard(); }, 1500);
   }
 
   // town services
@@ -3508,12 +3514,6 @@ function step(dt) {
   camLook.lerp(new THREE.Vector3(state.x + f2x * 6.0, gy + 1.30 + Math.abs(state.speed) * 0.02, state.z + f2z * 6.0), Math.min(1, dt * 6));
   camera.position.copy(camPos);
   camera.lookAt(camLook);
-  if (!window.__fr || performance.now() - window.__fr > 1500) {
-    window.__fr = performance.now();
-    const fr = new THREE.Frustum().setFromProjectionMatrix(new THREE.Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
-    const wb = new THREE.Box3().setFromObject(truck);
-    console.log('FR', fr.intersectsBox(wb), 'cam', JSON.stringify(camera.position.toArray().map(v=>+v.toFixed(1))), 'look', JSON.stringify(camLook.toArray().map(v=>+v.toFixed(1))), 'box', JSON.stringify(wb.min.toArray().map(v=>+v.toFixed(1))), JSON.stringify(wb.max.toArray().map(v=>+v.toFixed(1))));
-  }
   if (window.__dbg) {
     const p = truck.position.clone(); p.y += 1.0; p.project(camera);
     const dir = new THREE.Vector3(); camera.getWorldDirection(dir);
@@ -3663,7 +3663,7 @@ addEventListener('resize', () => {
 setProgress(1);
 document.getElementById('load').classList.add('gone');
 applyUpgrades();
-setTimeout(() => { if (!game.job && !window.__noBoard) openBoard(); }, 700);
+setTimeout(() => { if (!game.job && !window.__noBoard && !window.__front) openBoard(); }, 700);
 if (__q.has('holdtoast')) window.__holdToast = true;
 if (__q.has('noboard')) window.__noBoard = true;
 if (__q.has('garage')) setTimeout(() => openGarage(), 900);
@@ -3719,6 +3719,39 @@ if (__q.has('rec')) {
     } catch (err) { document.title = 'REC ERR ' + err; }
   }, 1500);
 }
+// ============================================================ front screen
+window.__front = true;
+{
+  const g = new THREE.Group();
+  scene.add(g);
+  let drv = null;
+  const probe = [[12, 12], [22, -8], [-16, 18], [30, 4], [-24, -20]];
+  for (let i = 0; i < probe.length && !drv; i++) {
+    drv = person(g, state.x + probe[i][0], state.z + probe[i][1], 1.0);
+    if (!drv) continue;
+    const fx = Math.sin(state.heading), fz = Math.cos(state.heading);
+    const rx = Math.cos(state.heading), rz = -Math.sin(state.heading);
+    const px = state.x + rx * 2.3 + fx * 0.6, pz = state.z + rz * 2.3 + fz * 0.6;
+    drv.position.set(px, terrainH(px, pz), pz);
+    drv.rotation.y = state.heading + Math.PI * 0.55;
+    window.__driver = drv;
+  }
+
+}
+{
+  { const hud = document.getElementById('hud'); if (hud) hud.style.opacity = '0'; }
+  const b = document.getElementById('fstart');
+  if (b) b.addEventListener('click', () => {
+    window.__front = false;
+    const f = document.getElementById('front');
+    if (f) { f.classList.add('gone'); setTimeout(() => { f.style.display = 'none'; }, 500); }
+    if (window.__driver) window.__driver.visible = false;
+    const hud = document.getElementById('hud');
+    if (hud) hud.style.opacity = '1';
+    if (!window.__noBoard) openBoard();
+  });
+}
+
 // debug: drive the sim and the renderer on demand (headless test harness)
 window.__step = (n) => { for (let i = 0; i < (n || 1); i++) step(1 / 60); };
 window.__prof = (n) => { n = n || 40; let ts = 0, tr = 0; for (let i = 0; i < n; i++) { const a = performance.now(); step(1 / 60); const b = performance.now(); renderer.render(scene, camera); const c2 = performance.now(); ts += b - a; tr += c2 - b; } return { step: +(ts / n).toFixed(2), render: +(tr / n).toFixed(2), calls: renderer.info.render.calls, tris: renderer.info.render.triangles }; };
