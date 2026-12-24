@@ -1,9 +1,7 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
-import { buildHilux, loadHilux } from './truck.js';
-import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
-import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
-import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { TRUCK_B64 } from './truckdata.js';
 import { TERRAIN, FAR } from './data.js';
 
 // ============================================================ helpers
@@ -38,14 +36,149 @@ function sampleGrid(arr, n, size, x, z) {
   return (a * (1 - tx) + b * tx) * (1 - tz) + (c * (1 - tx) + d * tx) * tz;
 }
 const terrainH = (x, z) => sampleGrid(heights, N, SIZE, x, z);
-let groundH = terrainH;   // replaced once the road exists (accounts for the flattened corridor)
+
+// ============================================================ regional relief
+const ROUTE_PTS = [[-330, 1780], [-190, 1190], [-40, 620], [70, 120], [120, -440], [40, -1000], [-110, -1440], [-280, -1800]];
+function routeDist2(x, z) {
+  let best = 1e9;
+  for (let i = 0; i < ROUTE_PTS.length - 1; i++) {
+    const ax = ROUTE_PTS[i][0], az = ROUTE_PTS[i][1], bx = ROUTE_PTS[i + 1][0], bz = ROUTE_PTS[i + 1][1];
+    const vx = bx - ax, vz = bz - az;
+    const t = clamp(((x - ax) * vx + (z - az) * vz) / (vx * vx + vz * vz), 0, 1);
+    const dx = x - (ax + vx * t), dz = z - (az + vz * t);
+    const d = dx * dx + dz * dz;
+    if (d < best) best = d;
+  }
+  return Math.sqrt(best);
+}
+const sstep = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
+const bandW = (x, lo, hi, f) => sstep(lo - f, lo, x) * (1 - sstep(hi, hi + f, x));
+
+const REGION_FEATS = (() => {
+  let sd = 771223;
+  const rnd = () => { sd = (sd * 1664525 + 1013904223) % 4294967296; return sd / 4294967296; };
+  const out = [];
+  // ---- Tibesti: the massif the road runs into. Modelled on Trou au Natron:
+  // a flat-topped stratified rim wall, split by the pass the track climbs through,
+  // with the dark cone standing off it and lava mounds on the plain.
+  const MX = -140, MZ = 985;              // road position where the wall crosses
+  const WX = 0.966, WZ = 0.259;           // wall direction (across the road)
+  const wallSpec = [
+    [-560, 250, 100], [-380, 215, 118], [-212, 180, 112],
+    [212, 186, 108], [378, 220, 122], [560, 246, 104]
+  ];
+  for (let i = 0; i < wallSpec.length; i++) {
+    const off = wallSpec[i][0];
+    out.push({
+      x: MX + WX * off, z: MZ + WZ * off + (i % 2 ? 42 : -30),
+      r: wallSpec[i][1] * 1.25, h: wallSpec[i][2] * 0.72, k: 3.4, type: 'mesa', rot: 0.6 + i * 0.4
+    });
+  }
+  // a second rim behind it, so the massif reads deep instead of as one flat wall
+  for (let i = 0; i < 4; i++) {
+    const off = i < 2 ? -300 - i * 230 : 300 + (i - 2) * 230;
+    out.push({ x: MX + WX * off - 60, z: MZ + WZ * off + 240, r: 200 + (i % 2) * 70, h: 128 + (i % 3) * 30, k: 4.6, type: 'mesa', rot: 0.3 * i });
+  }
+  // the dark cone (Toussidé) off the east flank, and a lesser one west
+  out.push({ x: MX + 585, z: MZ + 235, r: 620, h: 168, k: 1.45, type: 'cone', crater: true });
+  out.push({ x: MX - 720, z: MZ + 330, r: 460, h: 124, k: 1.60, type: 'cone', crater: false });
+  // lava mounds and small cones scattered over the plain either side of the pass
+  for (let i = 0; i < 16; i++) {
+    const x = MX + (rnd() - 0.5) * 1600, z = MZ - 160 + rnd() * 700;
+    const r = 38 + rnd() * 95, h = 14 + rnd() * 52;
+    if (routeDist2(x, z) < r + 55) continue;
+    out.push({ x, z, r, h, k: 2.6 + rnd() * 1.4, type: 'cone', crater: rnd() < 0.35 });
+  }
+  for (let i = 0; i < 16; i++) {
+    const x = (rnd() - 0.5) * 3800, z = 140 + rnd() * 480;
+    const r = 170 + rnd() * 330, h = 38 + rnd() * 85;
+    if (routeDist2(x, z) < r + 80) continue;
+    out.push({ x, z, r, h, k: 5.0, type: 'mesa', rot: rnd() * 3.14 });
+  }
+  for (let i = 0; i < 26; i++) {
+    const x = (rnd() - 0.5) * 3900, z = 120 + rnd() * 520;
+    const r = 18 + rnd() * 34, h = 26 + rnd() * 55;
+    if (routeDist2(x, z) < r + 40) continue;
+    out.push({ x, z, r, h, k: 3.4, type: 'tower' });
+  }
+  for (let i = 0; i < 26; i++) {
+    const x = (rnd() - 0.5) * 3800, z = -900 - rnd() * 950;
+    const r = 180 + rnd() * 380, h = 6 + rnd() * 16;
+    if (routeDist2(x, z) < r + 60) continue;
+    out.push({ x, z, r, h, k: 1.6, type: 'swell' });
+  }
+  return out;
+})();
+
+function addRelief(arr, n, size, farScale, maskFn) {
+  const half = size / 2;
+  const step = size / (n - 1);
+  for (let cz = 0; cz < n; cz++) {
+    const z = -half + cz * step;
+    for (let cx = 0; cx < n; cx++) {
+      const x = -half + cx * step;
+      let add = 0;
+      for (let fi = 0; fi < REGION_FEATS.length; fi++) {
+        const f = REGION_FEATS[fi];
+        const dx = x - f.x, dz = z - f.z;
+        const rr = f.r * farScale;
+        if (Math.abs(dx) > rr * 2.2 || Math.abs(dz) > rr * 2.2) continue;
+        const d = Math.sqrt(dx * dx + dz * dz) / rr;
+        if (d > 1.9) continue;
+        if (f.type === 'mesa') {
+          const sm = 1 - sstep(0.55, 0.92, d);
+          // the road threads a pass through the rim instead of skirting it
+          add += f.h * sm * (0.75 + 0.25 * Math.sin(dx * 0.02 + f.rot)) * sstep(95, 250, routeDist2(x, z));
+        } else if (f.type === 'tower') {
+          add += f.h * Math.exp(-Math.pow(d * f.k, 2));
+        } else if (f.type === 'swell') {
+          const rt = f.rot || 0;
+          const u = (dx * Math.cos(rt) + dz * Math.sin(rt)) / rr;
+          const v = (-dx * Math.sin(rt) + dz * Math.cos(rt)) / rr;
+          const ridge = Math.exp(-Math.pow(u * 0.80, 2)) * Math.exp(-Math.pow(v * 2.15, 2));
+          const wob = 0.80 + 0.16 * Math.sin(u * 6.4 + rt * 3.1) + 0.10 * Math.sin(v * 10.7 - rt);
+          const skirt = 1 - 0.35 * Math.exp(-Math.pow(v * 6.0, 2)) * Math.exp(-Math.pow(u * 1.6, 2));
+          add += f.h * ridge * wob * skirt * (1 - 0.80 * bandW(z, -980, -40, 150));
+        } else {
+          const ang = Math.atan2(dz, dx);
+          const lobes = 1 + 0.17 * Math.sin(ang * 3 + (f.rot || 0) * 2.1)
+                          + 0.10 * Math.sin(ang * 7 - (f.rot || 0))
+                          + 0.06 * Math.sin(ang * 13 + 1.7);
+          let prof = f.h * Math.exp(-Math.pow(d * f.k, 2)) * lobes;
+          // break the facets: two octaves of low-frequency roughness on the flanks
+          prof *= 1 + 0.055 * Math.sin(x * 0.031 + z * 0.017) + 0.032 * Math.sin(x * 0.012 - z * 0.043);
+          add += prof;
+          if (f.crater && d < 0.26) add -= f.h * 0.42 * (1 - d / 0.26) * lobes;
+        }
+      }
+      if (z > 620) {
+        const lava = Math.sin(x * 0.014 + z * 0.011) * Math.sin(z * 0.019 - x * 0.007);
+        add += Math.max(0, lava) * 9.0 * sstep(620, 900, z);
+      }
+      if (maskFn) add *= maskFn(x, z);
+      if (add !== 0) arr[cz * n + cx] += add;
+    }
+  }
+}
+addRelief(heights, N, SIZE, 1.0, (x, z) => (1 - 0.94 * bandW(z, -140, 2600, 340)) * (1 - 0.99 * bandW(z, -4200, -60, 200)));
+addRelief(fHeights, FN, FSIZE, 1.9, (x, z) => (1 - 0.94 * bandW(z, -140, 2600, 340)) * (1 - 0.99 * bandW(z, -4200, -60, 200)));
+
+function regionAt(z) {
+  const basalt = sstep(700, 940, z);
+  const sand = bandW(z, 40, 640, 230) * (1 - basalt);
+  const south = 1 - sstep(-1080, -820, z);
+  return [basalt, sand, south];
+}
+
 
 // ============================================================ renderer
 const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
 renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 2));
 renderer.setSize(innerWidth, innerHeight);
 renderer.outputColorSpace = THREE.SRGBColorSpace;
-renderer.toneMapping = THREE.NoToneMapping;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 0.94;
+renderer.setClearColor(0xe8d3b6, 1);
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 document.getElementById('app').appendChild(renderer.domElement);
@@ -54,55 +187,27 @@ const maxAniso = renderer.capabilities.getMaxAnisotropy();
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(58, innerWidth / innerHeight, 0.5, 20000);
 
-const GradeShader = {
-  uniforms: { tDiffuse: { value: null }, uExposure: { value: 0.94 }, uTime: { value: 0 }, uShimmer: { value: 0.35 } },
-  vertexShader: `varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }`,
-  fragmentShader: `
-    uniform sampler2D tDiffuse; uniform float uExposure, uTime, uShimmer;
-    varying vec2 vUv;
-    vec3 aces(vec3 x){ return clamp((x*(2.51*x+0.03))/(x*(2.43*x+0.59)+0.14), 0.0, 1.0); }
-    float hash(vec2 p){ return fract(sin(dot(p, vec2(12.9898,78.233))) * 43758.5453); }
-    void main(){
-      vec2 uv = vUv;
-      // faint heat shimmer just above the horizon band
-      float band = smoothstep(0.62, 0.46, uv.y) * smoothstep(0.30, 0.48, uv.y);
-      float w = (hash(vec2(floor(uv.y*260.0), floor(uTime*8.0))) - 0.5);
-      uv.x += band * w * 0.0016 * uShimmer;
-      vec3 c = texture2D(tDiffuse, uv).rgb * uExposure;
-      c = aces(c);
-      // grade: warm highlights, cool shadows, gentle contrast
-      float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
-      vec3 warm = vec3(1.045, 1.005, 0.945);
-      vec3 cool = vec3(0.945, 0.985, 1.055);
-      c *= mix(cool, warm, smoothstep(0.18, 0.78, l));
-      c = mix(vec3(l), c, 1.10);                       // saturation
-      c = clamp((c - 0.5) * 1.12 + 0.5, 0.0, 1.0);     // contrast
-      float vig = smoothstep(1.15, 0.30, length((vUv - 0.5) * vec2(1.05, 1.0)));
-      c *= mix(0.72, 1.0, vig);
-      c += (hash(vUv * 1024.0) - 0.5) * 0.012;         // grain
-      gl_FragColor = vec4(pow(max(c, 0.0), vec3(1.0/2.2)), 1.0);
-    }`
-};
-let composer = null, gradePass = null;
-
 // ============================================================ sun + sky
-const SUN_EL = 5.2 * Math.PI / 180, SUN_AZ = 24 * Math.PI / 180;
+const SUN_EL = 19.5 * Math.PI / 180, SUN_AZ = 236 * Math.PI / 180;
 const sunDir = new THREE.Vector3(
   Math.cos(SUN_EL) * Math.sin(SUN_AZ), Math.sin(SUN_EL), -Math.cos(SUN_EL) * Math.cos(SUN_AZ)
 ).normalize();
 
+const LITE = new URLSearchParams(location.search).has('lite');
+const CAPMODE = new URLSearchParams(location.search).has('cap');
 const skyUniforms = {
   uSun: { value: sunDir },
-  uZenith: { value: new THREE.Color(0x2e5c8c) },
-  uHorizon: { value: new THREE.Color(0xecc79b) },
-  uGround: { value: new THREE.Color(0xb08a5e) },
-  uTime: { value: 0 }
+  uZenith: { value: new THREE.Color(0x14488f) },
+  uHorizon: { value: new THREE.Color(0xc9c4ba) },
+  uGround: { value: new THREE.Color(0xc2a37a) },
+  uTime: { value: 0 },
+  uNoCloud: { value: 0 }
 };
 const skyMat = new THREE.ShaderMaterial({
   side: THREE.BackSide, depthWrite: false, fog: false, uniforms: skyUniforms,
   vertexShader: `varying vec3 vDir; void main(){ vDir = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }`,
   fragmentShader: `
-  varying vec3 vDir; uniform vec3 uSun, uZenith, uHorizon, uGround; uniform float uTime;
+  varying vec3 vDir; uniform vec3 uSun, uZenith, uHorizon, uGround; uniform float uTime; uniform float uNoCloud;
   float hash(vec2 p){ return fract(sin(dot(p, vec2(127.1,311.7))) * 43758.5453); }
   float vn(vec2 p){ vec2 i=floor(p), f=fract(p); f=f*f*(3.0-2.0*f);
     return mix(mix(hash(i),hash(i+vec2(1,0)),f.x), mix(hash(i+vec2(0,1)),hash(i+vec2(1,1)),f.x), f.y); }
@@ -110,40 +215,43 @@ const skyMat = new THREE.ShaderMaterial({
   void main(){
     vec3 d = normalize(vDir);
     float up = d.y;
-    vec3 col = mix(uHorizon, uZenith, pow(clamp(up,0.0,1.0), 0.40));
+    vec3 col = mix(uHorizon, uZenith, pow(clamp(up,0.0,1.0), 0.42));
     col = mix(col, uGround, smoothstep(0.02, -0.10, up));
     float sd = max(dot(d, uSun), 0.0);
-    col += vec3(1.0,0.60,0.30) * pow(sd, 3.2) * 0.42;
-    col += vec3(1.0,0.72,0.42) * pow(sd, 26.0) * 0.55;
-    col += vec3(1.0,0.82,0.58) * pow(sd, 220.0) * 0.9;
-    col += vec3(1.0,0.95,0.86) * smoothstep(0.99965, 0.99988, sd) * 4.0;
+    col += vec3(1.0,0.58,0.26) * pow(sd, 22.0) * 0.13;
+    col += vec3(1.0,0.76,0.48) * pow(sd, 260.0) * 0.10;
+    col += vec3(1.0,0.94,0.82) * smoothstep(0.99980, 0.99994, sd) * 1.1;
     vec2 cp = d.xz / max(up, 0.055) * 0.42 + vec2(uTime * 0.0035, uTime * 0.0012);
-    float c = fbm(cp * 1.35);
+    float c = mix(fbm(cp * 1.35), 0.35, uNoCloud);
     c = smoothstep(0.58, 0.9, c) * smoothstep(0.0, 0.25, up);
     vec3 cloudCol = mix(vec3(0.99,0.90,0.80), vec3(1.0,0.74,0.52), pow(sd, 1.6));
     col = mix(col, cloudCol, c * 0.5);
     float haze = exp(-abs(up) * 11.0);
-    col = mix(col, vec3(0.92,0.77,0.60), haze * 0.6);
+    col = mix(col, vec3(0.90,0.88,0.84), haze * 0.10);
     gl_FragColor = vec4(col, 1.0);
   }`
 });
 const sky = new THREE.Mesh(new THREE.SphereGeometry(9000, 40, 24), skyMat);
 sky.frustumCulled = false;
 scene.add(sky);
+if (new URLSearchParams(location.search).has('nosky')) sky.visible = false;
 
-scene.fog = new THREE.FogExp2(0xdcbe96, 0.00024);
+scene.fog = new THREE.FogExp2(0xc3a173, 0.00044);
 
-const sun = new THREE.DirectionalLight(0xffc994, 3.6);
+const sun = new THREE.DirectionalLight(0xffc286, 2.95);
 sun.castShadow = true;
-sun.shadow.mapSize.set(2048, 2048);
+const SM = CAPMODE ? 1024 : 4096;
+sun.shadow.mapSize.set(SM, SM);
 sun.shadow.camera.near = 1;
-sun.shadow.camera.far = 800;
-const SH = 85;
+sun.shadow.camera.far = 360;
+const SH = 118;
 Object.assign(sun.shadow.camera, { left: -SH, right: SH, top: SH, bottom: -SH });
-sun.shadow.bias = -0.0004;
-sun.shadow.normalBias = 0.03;
+sun.shadow.bias = -0.0014;
+sun.shadow.normalBias = 0.022;
+sun.shadow.camera.updateProjectionMatrix();
 scene.add(sun, sun.target);
-scene.add(new THREE.HemisphereLight(0x9ec0dd, 0x6b5335, 0.5));
+scene.add(new THREE.HemisphereLight(0xcdb28a, 0xa4713c, 0.60));
+scene.add(new THREE.AmbientLight(0xb07a44, 0.34));
 
 {
   const pmrem = new THREE.PMREMGenerator(renderer);
@@ -179,6 +287,24 @@ const roadSamples = [];
     pts[i].y = sum / n;
   }
   roadSamples.push(...pts);
+  // surface model: alternating stretches of sand/dirt track (0) and worn tarmac (1)
+  {
+    const SEG = 130;
+    const allTar = new URLSearchParams(location.search).has('tarmac');
+    const allDirt = new URLSearchParams(location.search).has('dirtonly');
+    for (let i = 0; i < roadSamples.length; i++) {
+      const z = roadSamples[i].z;
+      const seg = Math.floor(i / SEG);
+      // surface by region: no seal in the canyon or Ennedi, none in the basalt north
+      const canyonBand = (z < 700 && z > 80);
+      const basaltBand = (z > 760);
+      let tar = 0;
+      if (allTar) tar = 1;
+      else if (allDirt) tar = 0;
+      else if (!canyonBand && !basaltBand) tar = (seg % 2 === 1) ? 1 : 0;
+      roadSamples[i].surf = tar;
+    }
+  }
 }
 function roadDistance(x, z) {
   let best = 1e12, bi = 0;
@@ -189,16 +315,6 @@ function roadDistance(x, z) {
   }
   return { d: Math.sqrt(best), i: bi };
 }
-
-groundH = (x, z) => {
-  const y = terrainH(x, z);
-  const nr = roadDistance(x, z);
-  if (nr.d < 18) {
-    const w = Math.pow(1 - Math.min(1, nr.d / 18), 1.7);
-    return y * (1 - w) + (roadSamples[nr.i].y - 0.04) * w;
-  }
-  return y;
-};
 
 // ============================================================ detail textures
 function makeNoise(size) {
@@ -267,14 +383,252 @@ function makeDetailPack(size = 512) {
 }
 setProgress(0.18);
 const detailPack = makeDetailPack(512);
+const sandTex = (() => {
+  const t = new THREE.TextureLoader().load('./mat/sand_diff_1k.jpg');
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = maxAniso;
+  return t;
+})();
+
+// ============================================================ Ennedi canyon
+// Not a wall: a row of separate sandstone towers and buttresses either side of
+// the track, sky visible in the gaps, hard vertical jointing on the faces,
+// strata stepping at several heights, dark varnish streaks off the rims.
+function canyonWalls() {
+  const Z_HI = 660, Z_LO = 110;
+  const idx = [];
+  for (let i = 0; i < roadSamples.length; i++) {
+    const z = roadSamples[i].z;
+    if (z <= Z_HI && z >= Z_LO) idx.push(i);
+  }
+  if (idx.length < 30) return;
+  const rows = idx.length;
+  const cx = [], cz = [];
+  for (let r = 0; r < rows; r++) {
+    let sx = 0, sz = 0, w = 0;
+    for (let k = -8; k <= 8; k++) {
+      const j = idx[Math.min(rows - 1, Math.max(0, r + k))];
+      const ww = 1 - Math.abs(k) / 9;
+      sx += roadSamples[j].x * ww; sz += roadSamples[j].z * ww; w += ww;
+    }
+    cx.push(sx / w); cz.push(sz / w);
+  }
+  // arc length and per-row frame
+  const U = [0], NX = [], NZ = [];
+  for (let r = 0; r < rows; r++) {
+    const rp = Math.max(0, r - 1), rn = Math.min(rows - 1, r + 1);
+    let tx = cx[rn] - cx[rp], tz = cz[rn] - cz[rp];
+    const tl = Math.hypot(tx, tz) || 1; tx /= tl; tz /= tl;
+    NX.push(tz); NZ.push(-tx);
+    if (r > 0) U.push(U[r - 1] + Math.hypot(cx[r] - cx[r - 1], cz[r] - cz[r - 1]));
+  }
+  const totalU = U[rows - 1];
+  const rowAt = (u) => {
+    let lo = 0, hi = rows - 1;
+    while (lo < hi - 1) { const m = (lo + hi) >> 1; if (U[m] <= u) lo = m; else hi = m; }
+    return lo;
+  };
+  const rnd2 = (a, b) => { const v = Math.sin(a * 127.1 + b * 311.7) * 43758.5453; return v - Math.floor(v); };
+  // ledge profile, resampled finer so noise displacement can break the silhouette
+  const LV0 = [0, 0.02, 0.05, 0.10, 0.16, 0.23, 0.30, 0.38, 0.46, 0.55, 0.64, 0.73, 0.82, 0.90, 0.96, 1.0];
+  const TA0 = [22, 17, 12, 6.5, 2.4, 4.6, 1.4, 3.8, 0.8, 3.2, 0.2, 2.6, 0.4, 2.0, 1.0, 0];
+  const LV = [], TAL = [];
+  for (let i = 0; i < LV0.length - 1; i++) {
+    for (let k = 0; k < 2; k++) {
+      const t = k / 2;
+      LV.push(LV0[i] + (LV0[i + 1] - LV0[i]) * t);
+      TAL.push(TA0[i] + (TA0[i + 1] - TA0[i]) * t);
+    }
+  }
+  LV.push(1.0); TAL.push(0);
+  const fbm2 = (a, b) => {
+    let v = 0, amp = 0.5, fa = 1, fb = 1;
+    for (let i = 0; i < 4; i++) {
+      v += amp * Math.sin(a * fa * 1.7 + i * 2.3) * Math.cos(b * fb * 1.3 - i * 1.7);
+      amp *= 0.55; fa *= 2.1; fb *= 1.9;
+    }
+    return v;
+  };
+  const NL = LV.length;
+  const pos = [], aU = [], aV = [], ind = [];
+  let vbase = 0;
+  for (const side of [-1, 1]) {
+    let u0 = 0, seg = 0;
+    while (u0 < totalU - 12) {
+      const r1 = rnd2(seg, side * 3.1), r2 = rnd2(seg * 2.7 + 5.0, side * 1.7);
+      const r3 = rnd2(seg * 4.3 + 11.0, side * 5.3);
+      const segLen = 30 + r1 * 22;
+      const gapLen = 9 + r2 * 14;
+      const uA = u0, uB = Math.min(totalU, u0 + segLen);
+      u0 = uB + gapLen; seg++;
+      if (uB - uA < 10) continue;
+      const rA = rowAt(uA), rB = rowAt(uB);
+      if (rB - rA < 2) continue;
+      const dBase = 36 + 8 * r3;
+      const depth = 24 + r2 * 20;
+      const Htop = 50 + r1 * 32;
+      const start = vbase;
+      const nRows = rB - rA + 1;
+      for (let rr = 0; rr < nRows; rr++) {
+        const r = rA + rr;
+        const t = rr / (nRows - 1);
+        // the tower tapers and leans a little, and its top steps down at the ends
+        const taper = 1.0 - 0.10 * Math.sin(t * 3.1416);
+        const endFall = Math.min(1, Math.min(t, 1 - t) * 5.0);
+        const H = Htop * taper * (0.74 + 0.26 * endFall);
+        const nx = NX[r] * side, nz = NZ[r] * side;
+        const d = dBase + 2.2 * Math.sin(U[r] * 0.21);
+        const fx = cx[r] + nx * d, fz = cz[r] + nz * d;
+        const by = terrainH(fx, fz) - 2.0;
+        const seed = r3 * 37.0;
+        // a few towers lean, and their tops are broken off
+        const lean = (r3 - 0.42) * 26.0;
+        const rimCut = 0.5 + 0.5 * fbm2(U[r] * 0.19 + seed * 5.3, 1.7);
+        for (let j = 0; j < NL; j++) {
+          const lvj = LV[j];
+          const hy = by + H * lvj * (1.0 - 0.30 * rimCut * Math.pow(lvj, 4.0));
+          let off = d - TAL[j] * (0.6 + 0.4 * Math.sin(U[r] * 0.13 + j * 1.7));
+          off -= lean * lvj * lvj;
+          // erode the face: several octaves, different scale per tower
+          off += 2.6 * fbm2(U[r] * 0.085 + seed, hy * 0.115 + seed * 0.7);
+          off += 1.1 * fbm2(U[r] * 0.31 + seed * 2.1, hy * 0.42);
+          const yj = 1.6 * fbm2(U[r] * 0.12 + seed * 1.7, hy * 0.06 + 3.1);
+          pos.push(cx[r] + nx * off, hy + yj, cz[r] + nz * off);
+          aU.push(U[r]); aV.push(LV[j]);
+        }
+        vbase += NL;
+      }
+      // front faces
+      for (let rr = 0; rr < nRows - 1; rr++) {
+        for (let j = 0; j < NL - 1; j++) {
+          const a = start + rr * NL + j, b = a + 1, c = a + NL, e = c + 1;
+          if (side > 0) ind.push(a, c, b, b, c, e); else ind.push(a, b, c, b, e, c);
+        }
+      }
+      // side caps at both ends, so the gaps show rock thickness, not paper
+      for (const rr of [0, nRows - 1]) {
+        const r = rA + rr;
+        const nx = NX[r] * side, nz = NZ[r] * side;
+        const t = rr === 0 ? 0 : 1;
+        const endFall = Math.min(1, Math.min(t, 1 - t) * 5.0);
+        const H = Htop * (1.0 - 0.10 * Math.sin(t * 3.1416)) * (0.74 + 0.26 * endFall);
+        const d = dBase + 2.2 * Math.sin(U[r] * 0.21);
+        const fx = cx[r] + nx * d, fz = cz[r] + nz * d;
+        const by = terrainH(fx, fz) - 2.0;
+        const bStart = vbase;
+        const leanC = (r3 - 0.42) * 26.0;
+        const rimCutC = 0.5 + 0.5 * fbm2(U[r] * 0.19 + r3 * 196.1, 1.7);
+        for (let j = 0; j < NL; j++) {
+          const lvj = LV[j];
+          const hyc = by + H * lvj * (1.0 - 0.30 * rimCutC * Math.pow(lvj, 4.0));
+          const off = d - TAL[j] * (0.6 + 0.4 * Math.sin(U[r] * 0.13 + j * 1.7)) - leanC * lvj * lvj;
+          pos.push(cx[r] + nx * off, hyc, cz[r] + nz * off);
+          aU.push(U[r] + 3.0); aV.push(lvj);
+          pos.push(cx[r] + nx * (off + depth), by + (hyc - by) * 0.94, cz[r] + nz * (off + depth));
+          aU.push(U[r] + 3.0); aV.push(lvj);
+        }
+        vbase += NL * 2;
+        for (let j = 0; j < NL - 1; j++) {
+          const a = bStart + j * 2, b = a + 1, c = a + 2, e = a + 3;
+          if (rr === 0) ind.push(a, b, c, b, e, c); else ind.push(a, c, b, b, c, e);
+        }
+      }
+    }
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setAttribute('aU', new THREE.Float32BufferAttribute(aU, 1));
+  geo.setAttribute('aV', new THREE.Float32BufferAttribute(aV, 1));
+  geo.setIndex(ind);
+  geo.computeVertexNormals();
+  const mat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.96, metalness: 0.0, side: THREE.DoubleSide, flatShading: true });
+  const ld = (u) => { const t = new THREE.TextureLoader().load(u); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = maxAniso; return t; };
+  const ldL = (u) => { const t = new THREE.TextureLoader().load(u); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = maxAniso; return t; };
+  const rockD = ld('./mat/rock_diff_1k.jpg');
+  const rockAO = ldL('./mat/rock_ao_1k.jpg');
+  const rockR = ldL('./mat/rock_rough_1k.jpg');
+  const rockN = ldL('./mat/rock_nor_gl_1k.jpg');
+  mat.onBeforeCompile = (sh) => {
+    sh.uniforms.uDetail = { value: detailPack.detail };
+    sh.uniforms.uRockD = { value: rockD };
+    sh.uniforms.uRockAO = { value: rockAO };
+    sh.uniforms.uRockR = { value: rockR };
+    sh.uniforms.uRockN = { value: rockN };
+    sh.vertexShader = sh.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vWPos;\nvarying vec2 vUV2;\nvarying vec3 vWN;\nattribute float aU;\nattribute float aV;')
+      .replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\nvWPos = (modelMatrix * vec4(transformed,1.0)).xyz;\nvUV2 = vec2(aU, aV);\nvWN = normalize(mat3(modelMatrix) * objectNormal);');
+    sh.fragmentShader = sh.fragmentShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vWPos;\nvarying vec2 vUV2;\nvarying vec3 vWN;\nuniform sampler2D uDetail;\nuniform sampler2D uRockD;\nuniform sampler2D uRockAO;\nuniform sampler2D uRockR;\nuniform sampler2D uRockN;')
+      .replace('#include <map_fragment>', `
+        float wy = vWPos.y;
+        // triplanar sandstone: no stretching up a vertical face
+        vec3 bw = pow(abs(vWN), vec3(5.0));
+        bw /= (bw.x + bw.y + bw.z + 1e-5);
+        const float SC = 0.052;
+        vec3 rX = texture2D(uRockD, vWPos.zy * SC).rgb;
+        vec3 rY = texture2D(uRockD, vWPos.xz * SC).rgb;
+        vec3 rZ = texture2D(uRockD, vWPos.xy * SC).rgb;
+        vec3 rock = rX * bw.x + rY * bw.y + rZ * bw.z;
+        float aX = texture2D(uRockAO, vWPos.zy * SC).r;
+        float aY = texture2D(uRockAO, vWPos.xz * SC).r;
+        float aZ = texture2D(uRockAO, vWPos.xy * SC).r;
+        float ao = aX * bw.x + aY * bw.y + aZ * bw.z;
+        // a second, larger read of the same beds breaks the tiling
+        vec3 rX2 = texture2D(uRockD, vWPos.zy * SC * 0.31 + vec2(0.37, 0.11)).rgb;
+        vec3 rZ2 = texture2D(uRockD, vWPos.xy * SC * 0.31 + vec2(0.37, 0.11)).rgb;
+        rock = mix(rock, rX2 * bw.x + rZ2 * bw.z + rock * bw.y, 0.34);
+        vec3 c = rock * vec3(1.02, 0.96, 0.92);
+        c *= mix(0.55, 1.06, ao);
+        // desert varnish: long dark streaks off the rim
+        float st = texture2D(uDetail, vec2(vUV2.x * 0.085, wy * 0.004)).r;
+        float streak = smoothstep(0.52, 0.66, st) * smoothstep(0.10, 0.55, vUV2.y);
+        c = mix(c, vec3(0.075, 0.052, 0.042), streak * 0.80);
+        // sand apron at the foot
+        c = mix(vec3(0.520, 0.410, 0.300), c, smoothstep(0.0, 0.06, vUV2.y));
+        c *= mix(0.84, 1.0, smoothstep(0.0, 0.13, vUV2.y));
+        diffuseColor.rgb *= c;
+        diffuseColor.rgb = min(diffuseColor.rgb, vec3(0.60, 0.42, 0.31));
+        totalEmissiveRadiance += c * 0.13;
+      `)
+      .replace('#include <normal_fragment_maps>', `
+        #include <normal_fragment_maps>
+        {
+          vec3 bwN = pow(abs(vWN), vec3(5.0));
+          bwN /= (bwN.x + bwN.y + bwN.z + 1e-5);
+          const float SCN = 0.052;
+          vec3 nX = texture2D(uRockN, vWPos.zy * SCN).xyz * 2.0 - 1.0;
+          vec3 nY = texture2D(uRockN, vWPos.xz * SCN).xyz * 2.0 - 1.0;
+          vec3 nZ = texture2D(uRockN, vWPos.xy * SCN).xyz * 2.0 - 1.0;
+          vec3 wX = vec3(nX.z, nX.y, nX.x);
+          vec3 wY = vec3(nY.x, nY.z, nY.y);
+          vec3 wZ = vec3(nZ.x, nZ.y, nZ.z);
+          vec3 wn2 = normalize(wX * bwN.x + wY * bwN.y + wZ * bwN.z);
+          vec3 wnV = normalize((viewMatrix * vec4(wn2, 0.0)).xyz);
+          normal = normalize(normal + wnV * 0.65);
+        }
+      `);
+  };
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.name = 'canyonWalls';
+  mesh.castShadow = true;
+  mesh.receiveShadow = true;
+  mesh.frustumCulled = false;
+  scene.add(mesh);
+}
+canyonWalls();
 setProgress(0.35);
 
 // ============================================================ terrain
-function buildTerrainGrid(gridN, size, hArr, colorSrc, roadFlatten, detailScale) {
+function buildTerrainGrid(gridN, size, hArr, colorSrc, roadFlatten, detailScale, opts) {
+  opts = opts || {};
+  const SANDK = opts.rock ? '0.0' : '1.0';
+  const rockLine = opts.rock ? 'base = mix(base, vec3(0.40, 0.29, 0.21) * (0.75 + 0.5 * luma), 0.78); base *= vec3(0.94, 0.80, 0.66); base = mix(base, vec3(0.58, 0.50, 0.42), 0.30);' : '';
   const geo = new THREE.BufferGeometry();
   const pos = new Float32Array(gridN * gridN * 3);
   const uv = new Float32Array(gridN * gridN * 2);
   const rd = new Float32Array(gridN * gridN);
+  const reg = new Float32Array(gridN * gridN * 3);
   for (let r = 0; r < gridN; r++) {
     for (let c = 0; c < gridN; c++) {
       const i = r * gridN + c;
@@ -293,6 +647,8 @@ function buildTerrainGrid(gridN, size, hArr, colorSrc, roadFlatten, detailScale)
       pos[i * 3] = x; pos[i * 3 + 1] = y; pos[i * 3 + 2] = z;
       uv[i * 2] = c / (gridN - 1); uv[i * 2 + 1] = 1 - r / (gridN - 1);
       rd[i] = Math.min(dist, 40);
+      const rw = regionAt(z);
+      reg[i * 3] = rw[0]; reg[i * 3 + 1] = rw[1]; reg[i * 3 + 2] = rw[2];
     }
   }
   const idx = new Uint32Array((gridN - 1) * (gridN - 1) * 6);
@@ -307,9 +663,14 @@ function buildTerrainGrid(gridN, size, hArr, colorSrc, roadFlatten, detailScale)
   geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
   geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
   geo.setAttribute('aRoad', new THREE.BufferAttribute(rd, 1));
+  geo.setAttribute('aReg', new THREE.BufferAttribute(reg, 3));
   geo.setIndex(new THREE.BufferAttribute(idx, 1));
   geo.computeVertexNormals();
 
+  const dirt = new THREE.TextureLoader().load('./dirt.jpg');
+  dirt.wrapS = dirt.wrapT = THREE.RepeatWrapping;
+  dirt.colorSpace = THREE.SRGBColorSpace;
+  dirt.anisotropy = maxAniso;
   const tex = new THREE.TextureLoader().load(colorSrc);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.anisotropy = maxAniso;
@@ -320,46 +681,159 @@ function buildTerrainGrid(gridN, size, hArr, colorSrc, roadFlatten, detailScale)
 
   const mat = new THREE.MeshStandardMaterial({
     map: tex, roughness: 0.96, metalness: 0.0,
-    normalMap: nrm, normalScale: new THREE.Vector2(0.55, 0.55)
+    normalMap: nrm, normalScale: new THREE.Vector2(0.85, 0.85)
   });
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uDetail = { value: detailPack.detail };
+    shader.uniforms.uDirt = { value: dirt };
+    shader.uniforms.uSand = { value: sandTex };
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vWPos;\nattribute float aRoad;\nvarying float vRoad;')
-      .replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\nvWPos = (modelMatrix * vec4(transformed,1.0)).xyz;\nvRoad = aRoad;');
+      .replace('#include <common>', '#include <common>\nvarying vec3 vWPos;\nattribute float aRoad;\nvarying float vRoad;\nattribute vec3 aReg;\nvarying vec3 vReg;')
+      .replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\nvWPos = (modelMatrix * vec4(transformed,1.0)).xyz;\nvRoad = aRoad;\nvReg = aReg;');
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', `#include <common>
-        varying vec3 vWPos; varying float vRoad; uniform sampler2D uDetail;`)
+        varying vec3 vWPos; varying float vRoad; varying vec3 vReg; uniform sampler2D uDetail; uniform sampler2D uDirt; uniform sampler2D uSand;`)
       .replace('#include <map_fragment>', `
         vec3 base = texture2D(map, vMapUv).rgb;
-        float dM = texture2D(uDetail, vWPos.xz * 0.0011).r;
+        vec3 alt = texture2D(map, vec2(vMapUv.x * 0.37 + 0.21, vMapUv.y * 1.63 + 0.43)).rgb;
+        base = mix(base, alt, 0.38);
+        base = mix(vec3(dot(base, vec3(0.299,0.587,0.114))) * vec3(1.10, 1.00, 0.86), base, 0.30);
+        float sandM = clamp(vReg.y, 0.0, 1.0) * ${SANDK};
+        vec3 d1 = texture2D(uDirt, vWPos.xz * 0.155).rgb;
+        vec3 d2 = texture2D(uDirt, vWPos.xz * 0.052 + vec2(0.37, 0.11)).rgb;
+        vec3 photo = mix(d1, d2, 0.45) * vec3(1.06, 1.0, 0.90);
+        float nearW = smoothstep(150.0, 26.0, length(vViewPosition));
+        base = mix(base, photo * mix(0.92, 1.12, texture2D(uDetail, vWPos.xz * 0.0055).r), nearW * 0.42);
+        float crust = smoothstep(0.46, 0.74, texture2D(uDetail, vWPos.xz * 0.0090 + vec2(0.21, 0.63)).r);
+        float damp = smoothstep(0.55, 0.30, texture2D(uDetail, vWPos.xz * 0.0075 + vec2(0.71, 0.19)).g);
+        float luma = dot(base, vec3(0.299, 0.587, 0.114));
+        base = vec3(0.41, 0.30, 0.21) * (0.55 + 0.85 * luma);
+        {
+          float rw = clamp(vReg.x + sandM + vReg.z, 0.0, 1.0);
+          vec3 regC = vec3(0.0);
+          float wt = 0.0;
+          if (vReg.x > 0.001) { regC += vec3(0.235, 0.212, 0.196) * vReg.x; wt += vReg.x; }
+          if (sandM > 0.001) { regC += vec3(0.665, 0.545, 0.415) * sandM; wt += sandM; }
+          if (vReg.z > 0.001) { regC += vec3(0.33, 0.32, 0.20) * vReg.z; wt += vReg.z; }
+          if (wt > 0.001) base = mix(base, (regC / wt) * (0.55 + 0.85 * luma), rw * 0.92);
+          if (vReg.x > 0.001) base = mix(base, vec3(0.245, 0.222, 0.205) * (0.80 + 0.40 * luma), vReg.x * 0.55);
+        }
+        base = mix(base, vec3(0.40, 0.32, 0.24), smoothstep(0.35, 0.75, texture2D(uDetail, vWPos.xz * 0.016 + vec2(0.55, 0.29)).r) * 0.26);
+        // canyon floor: real sand material, warm, not a flat tint
+        if (sandM > 0.001) {
+          vec3 s1 = texture2D(uSand, vWPos.xz * 0.075).rgb;
+          vec3 s2 = texture2D(uSand, vWPos.xz * 0.021 + vec2(0.41, 0.63)).rgb;
+          vec3 sandCol = mix(s1, s2, 0.45) * vec3(1.16, 1.00, 0.82);
+          sandCol *= 0.94 + 0.10 * texture2D(uDetail, vWPos.xz * 0.004).r;
+          base = mix(base, sandCol, clamp(sandM * 1.45, 0.0, 1.0));
+          base.b *= 0.95;
+        }
+        float crustK = 1.0 - sandM * 0.92;
+        base = mix(base, vec3(0.50, 0.45, 0.39), crust * 0.20 * crustK);
+        base = mix(base, base * vec3(1.04, 1.00, 0.94), crust * 0.30 * crustK);
+        base = mix(base, base * vec3(0.78, 0.72, 0.68), damp * 0.60);
+        vec3 fadeC = mix(vec3(0.56, 0.44, 0.30), vec3(0.72, 0.57, 0.38), sandM);
+        base = mix(base, fadeC, smoothstep(85.0, 360.0, length(vViewPosition)) * mix(0.34, 0.46, sandM));
         float dA = texture2D(uDetail, vWPos.xz * 0.0055).r;
         float dB = texture2D(uDetail, vWPos.xz * 0.031).g;
         float dC = texture2D(uDetail, vWPos.xz * 0.22).b;
-        base *= mix(0.86, 1.14, dM);
-        base = pow(base, vec3(1.12));
-        base *= mix(0.80, 1.22, dA);
-        base *= mix(0.86, 1.14, dB);
-        base *= mix(0.93, 1.07, dC);
+        float dR = texture2D(uDetail, vec2(vWPos.z, -vWPos.x) * 0.061).r;
+        float dR2 = texture2D(uDetail, vec2(vWPos.x, -vWPos.z) * 0.017 + vec2(0.29, 0.77)).g;
+        base *= mix(0.93, 1.07, dR);
+        base *= mix(0.95, 1.05, dR2);
+        base *= mix(0.90, 1.10, dA);
+        base *= mix(0.93, 1.07, dB);
+        base *= mix(0.86, 1.15, dC);
+        float sp = smoothstep(0.62, 0.95, texture2D(uDetail, vWPos.xz * 0.75).r);
+        base *= mix(1.0, 0.72, sp * smoothstep(60.0, 8.0, length(vViewPosition)));
+        float cr = abs(texture2D(uDetail, vWPos.xz * 0.048 + vec2(0.13, 0.71)).b - 0.5);
+        base *= mix(0.86, 1.03, smoothstep(0.0, 0.055, cr));
+        float cr2 = abs(texture2D(uDetail, vWPos.xz * 0.115 + vec2(0.44, 0.07)).b - 0.5);
+        float cr3 = abs(texture2D(uDetail, vWPos.xz * 0.055 + vec2(0.62, 0.41)).b - 0.5);
+        float crackMask = mix(mix(1.0, 0.58, crust), 1.0, smoothstep(0.0, 0.026, cr2));
+        crackMask *= mix(mix(1.0, 0.72, crust), 1.0, smoothstep(0.0, 0.018, cr3));
+        base *= crackMask;
         vec3 wn = normalize(cross(dFdx(vWPos), dFdy(vWPos)));
         float slope = 1.0 - clamp(abs(wn.y), 0.0, 1.0);
-        base = mix(base, vec3(0.32, 0.27, 0.22), smoothstep(0.22, 0.60, slope) * 0.85);
+        vec3 slopeC = mix(vec3(0.32, 0.27, 0.22), vec3(0.150, 0.140, 0.132), vReg.x);
+        base = mix(base, slopeC, smoothstep(0.22, 0.60, slope) * 0.85);
+        if (vReg.x > 0.001) {
+          // stratified rim rock: horizontal beds on the steep faces
+          float strat = 0.5 + 0.5 * sin(vWPos.y * 0.52 + 3.2 * texture2D(uDetail, vWPos.xz * 0.0034).r);
+          base *= mix(1.0, mix(0.70, 1.14, strat), vReg.x * smoothstep(0.22, 0.55, slope));
+          // black gravel and lava rubble crust over the plain
+          float grav = texture2D(uDetail, vWPos.xz * 0.85).r;
+          float grav2 = texture2D(uDetail, vWPos.xz * 0.115).g;
+          base *= mix(1.0, mix(0.66, 1.20, grav), vReg.x * 0.55);
+          base = mix(base, vec3(0.285, 0.255, 0.235), vReg.x * smoothstep(0.58, 0.86, grav2) * 0.30);
+          base = mix(base, vec3(0.40, 0.375, 0.345), vReg.x * crust * 0.24);
+        }
         float dustW = smoothstep(18.0, 4.0, vRoad);
-        base = mix(base, base * vec3(1.05, 1.00, 0.92), dustW * 0.5);
+        base = mix(base, base * vec3(0.94, 0.92, 0.92), dustW * 0.30);
+        base = mix(base, base * vec3(1.04, 1.00, 0.96), smoothstep(0.86, 1.0, texture2D(uDetail, vWPos.xz * 0.09).g) * dustW * 0.25);
+        ${rockLine}
         diffuseColor.rgb *= base;
+        totalEmissiveRadiance += base * clamp(sandM, 0.0, 1.0) * 0.20;
       `)
       .replace('#include <roughnessmap_fragment>', `
         float roughnessFactor = roughness;
         roughnessFactor *= mix(0.94, 1.0, texture2D(uDetail, vWPos.xz * 0.06).g);
+        roughnessFactor *= mix(1.0, 0.72, smoothstep(16.0, 4.0, vRoad));
+        roughnessFactor *= mix(1.0, 0.86, crust * 0.0);
       `);
   };
   const mesh = new THREE.Mesh(geo, mat);
   mesh.receiveShadow = true;
   return mesh;
 }
-const ground = buildTerrainGrid(N, SIZE, heights, TERRAIN.color, true, 700);
+// flat pads under every town so nothing floats and the ground reads level
+const TOWN_FRACS = [0.030, 0.160, 0.355, 0.620, 0.720, 0.865, 0.985];
+const TOWN_CENTERS = TOWN_FRACS.map(f => {
+  const i = Math.max(1, Math.min(roadSamples.length - 2, Math.round(f * (roadSamples.length - 1))));
+  return { x: roadSamples[i].x, z: roadSamples[i].z };
+});
+{
+  const step = SIZE / (N - 1);
+  const R = 135, F = 85;
+  for (const t of TOWN_CENTERS) {
+    const padH = sampleGrid(heights, N, SIZE, t.x, t.z);
+    const r0 = Math.max(0, Math.floor((t.z - R - F + HALF) / step));
+    const r1 = Math.min(N - 1, Math.ceil((t.z + R + F + HALF) / step));
+    const c0 = Math.max(0, Math.floor((t.x - R - F + HALF) / step));
+    const c1 = Math.min(N - 1, Math.ceil((t.x + R + F + HALF) / step));
+    for (let cz = r0; cz <= r1; cz++) {
+      const z = -HALF + cz * step;
+      for (let cx = c0; cx <= c1; cx++) {
+        const x = -HALF + cx * step;
+        const d = Math.hypot(x - t.x, z - t.z);
+        if (d > R + F) continue;
+        const w = 1 - sstep(R, R + F, d);
+        const i2 = cz * N + cx;
+        heights[i2] += (padH - heights[i2]) * w;
+      }
+    }
+  }
+}
+const ground = buildTerrainGrid(N, SIZE, heights, './ground_near.jpg', true, 420);
+if (new URLSearchParams(location.search).has('noground')) ground.visible = false;
+if (new URLSearchParams(location.search).has('noground')) ground.visible = false;
+if (new URLSearchParams(location.search).has('notowers')) scene.traverse(o => { if (o.name === 'canyonWalls') o.visible = false; });
+ground.material.color.setRGB(1.16, 1.08, 1.00);
 scene.add(ground);
-const farGround = buildTerrainGrid(FN, FSIZE, fHeights, FAR.color, false, 1200);
+const catcherGeo = new THREE.PlaneGeometry(32, 32, 16, 16);
+const shadowCatcher = new THREE.Mesh(
+  catcherGeo,
+  new THREE.ShadowMaterial({ opacity: 0.44, depthWrite: false, transparent: true })
+);
+shadowCatcher.rotation.x = -Math.PI / 2;
+shadowCatcher.receiveShadow = true;
+shadowCatcher.renderOrder = 2;
+if (!new URLSearchParams(location.search).has('nocatch')) scene.add(shadowCatcher);
+
+const farGround = buildTerrainGrid(FN, FSIZE, fHeights, './ground_far.jpg', false, 1200, { rock: true });
+farGround.material.color.setRGB(0.70, 0.55, 0.45);
+farGround.position.y = -2.2;
+if (new URLSearchParams(location.search).has('nofar')) farGround.visible = false;
 farGround.receiveShadow = false;
 scene.add(farGround);
 setProgress(0.55);
@@ -369,7 +843,7 @@ function makeRoadTexture() {
   const w = 256, h = 1024, cv = document.createElement('canvas');
   cv.width = w; cv.height = h;
   const g = cv.getContext('2d');
-  g.fillStyle = '#c6a878'; g.fillRect(0, 0, w, h);
+  g.fillStyle = '#8b6d55'; g.fillRect(0, 0, w, h);
   const img = g.getImageData(0, 0, w, h), d = img.data;
   for (let i = 0; i < d.length; i += 4) {
     const n = (Math.random() - 0.5) * 40;
@@ -378,31 +852,32 @@ function makeRoadTexture() {
   g.putImageData(img, 0, 0);
   for (const cx of [w * 0.29, w * 0.71]) {
     const grad = g.createLinearGradient(cx - 30, 0, cx + 30, 0);
-    grad.addColorStop(0, 'rgba(126,100,70,0)');
-    grad.addColorStop(0.5, 'rgba(150,118,84,0.55)');
-    grad.addColorStop(1, 'rgba(126,100,70,0)');
+    grad.addColorStop(0, 'rgba(108,88,70,0)');
+    grad.addColorStop(0.5, 'rgba(84,64,50,0.66)');
+    grad.addColorStop(1, 'rgba(108,88,70,0)');
     g.fillStyle = grad; g.fillRect(cx - 30, 0, 60, h);
   }
+  for (let i = 0; i < 240; i++) {
+    const y = Math.random() * h, side = Math.random() > 0.5 ? 1 : 0;
+    const x0 = side ? w * (0.86 + Math.random() * 0.14) : Math.random() * w * 0.14;
+    const gr = g.createLinearGradient(x0, y, x0 + (side ? -60 : 60), y + 20);
+    gr.addColorStop(0, 'rgba(160,134,108,0.18)');
+    gr.addColorStop(1, 'rgba(164,138,112,0)');
+    g.fillStyle = gr;
+    g.beginPath(); g.ellipse(x0, y, 60 + Math.random() * 70, 4 + Math.random() * 9, 0.02, 0, 7); g.fill();
+  }
   const cg = g.createLinearGradient(0, 0, w, 0);
-  cg.addColorStop(0, 'rgba(120,94,64,0.45)');
-  cg.addColorStop(0.16, 'rgba(176,150,112,0.05)');
-  cg.addColorStop(0.5, 'rgba(206,182,144,0.30)');
-  cg.addColorStop(0.84, 'rgba(176,150,112,0.05)');
-  cg.addColorStop(1, 'rgba(120,94,64,0.45)');
+  cg.addColorStop(0, 'rgba(64,50,38,0.55)');
+  cg.addColorStop(0.16, 'rgba(140,116,92,0.05)');
+  cg.addColorStop(0.5, 'rgba(178,152,124,0.30)');
+  cg.addColorStop(0.84, 'rgba(140,116,92,0.05)');
+  cg.addColorStop(1, 'rgba(64,50,38,0.55)');
   g.fillStyle = cg; g.fillRect(0, 0, w, h);
-  for (let i = 0; i < 1800; i++) {
-    const x = Math.random() * w, y = Math.random() * h, r = Math.random() * 1.9 + 0.3;
-    g.fillStyle = Math.random() > 0.6 ? 'rgba(224,206,176,0.30)' : 'rgba(96,76,54,0.42)';
+  for (let i = 0; i < 900; i++) {
+    const x = Math.random() * w, y = Math.random() * h, r = Math.random() * 1.1 + 0.25;
+    g.fillStyle = Math.random() > 0.45 ? 'rgba(148,126,102,0.16)' : 'rgba(56,44,34,0.24)';
     g.beginPath(); g.arc(x, y, r, 0, 7); g.fill();
   }
-  const ed = g.createLinearGradient(0, 0, w, 0);
-  ed.addColorStop(0.0, 'rgba(0,0,0,1)');
-  ed.addColorStop(0.20, 'rgba(0,0,0,0)');
-  ed.addColorStop(0.80, 'rgba(0,0,0,0)');
-  ed.addColorStop(1.0, 'rgba(0,0,0,1)');
-  g.globalCompositeOperation = 'destination-out';
-  g.fillStyle = ed; g.fillRect(0, 0, w, h);
-  g.globalCompositeOperation = 'source-over';
   const t = new THREE.CanvasTexture(cv);
   t.wrapS = t.wrapT = THREE.RepeatWrapping;
   t.colorSpace = THREE.SRGBColorSpace;
@@ -410,34 +885,164 @@ function makeRoadTexture() {
   return t;
 }
 {
-  const halfW = 2.9;
-  const verts = [], uvs = [], idx = [];
+  const halfW = 3.6;
+  const ACROSS = 7;
+  const verts = [], uvs = [], idx = [], surfs = [];
+  const edgeNoise = (i, k) => {
+    const a = Math.sin(i * 0.31 + k * 2.1) * 0.5 + Math.sin(i * 0.09 + k * 0.7) * 0.5;
+    const b = Math.sin(i * 0.83 + k * 5.3) * 0.35;
+    return a * 0.7 + b;
+  };
   for (let i = 0; i < roadSamples.length; i++) {
     const s = roadSamples[i];
     const a = roadSamples[Math.max(0, i - 1)], b = roadSamples[Math.min(roadSamples.length - 1, i + 1)];
     const tx = b.x - a.x, tz = b.z - a.z, len = Math.hypot(tx, tz) || 1;
     const nx = -tz / len, nz = tx / len;
     const w = halfW + Math.sin(i * 0.27) * 0.25 + Math.sin(i * 0.09) * 0.35;
-    verts.push(s.x + nx * w, s.y + 0.05, s.z + nz * w);
-    verts.push(s.x - nx * w, s.y + 0.05, s.z - nz * w);
-    uvs.push(0, i / 14, 1, i / 14);
+    for (let k = 0; k < ACROSS; k++) {
+      const t = k / (ACROSS - 1);
+      const lat = (t - 0.5) * 2;                        // -1 .. 1 across the track
+      const al = Math.abs(lat);
+      const ragged = al > 0.62 ? edgeNoise(i, k) * 0.30 * (al - 0.62) / 0.38 : 0;
+      const ww = w * (1 + ragged);
+      const crown = (1 - lat * lat) * 0.085 - Math.pow(al, 5) * 0.10;
+      verts.push(s.x + nx * ww * lat, s.y + 0.06 + crown, s.z + nz * ww * lat);
+      uvs.push(t, i / 5.5);
+      surfs.push(s.surf || 0);
+    }
     if (i < roadSamples.length - 1) {
-      const k = i * 2;
-      idx.push(k, k + 1, k + 2, k + 1, k + 3, k + 2);
+      const base = i * ACROSS;
+      for (let k = 0; k < ACROSS - 1; k++) {
+        const p0 = base + k, p1 = p0 + 1, p2 = p0 + ACROSS, p3 = p2 + 1;
+        idx.push(p0, p1, p2, p1, p3, p2);
+      }
     }
   }
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(verts, 3));
   g.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  g.setAttribute('aSurf', new THREE.Float32BufferAttribute(surfs, 1));
   g.setIndex(idx);
   g.computeVertexNormals();
   const nrm = detailPack.normal.clone();
   nrm.needsUpdate = true;
-  nrm.repeat.set(3, 60);
-  const road = new THREE.Mesh(g, new THREE.MeshStandardMaterial({
-    map: makeRoadTexture(), roughness: 0.95, metalness: 0.0, side: THREE.DoubleSide, transparent: true, alphaTest: 0.02,
-    normalMap: nrm, normalScale: new THREE.Vector2(1.1, 1.1)
-  }));
+  nrm.repeat.set(6, 220);
+  const dirtRoad = new THREE.TextureLoader().load('./dirt.jpg');
+  dirtRoad.wrapS = dirtRoad.wrapT = THREE.RepeatWrapping;
+  dirtRoad.colorSpace = THREE.SRGBColorSpace;
+  dirtRoad.anisotropy = maxAniso;
+  dirtRoad.repeat.set(2.0, 130);
+  function makeTarmacTexture() {
+    const w = 256, h = 1024, cv = document.createElement('canvas');
+    cv.width = w; cv.height = h;
+    const g = cv.getContext('2d');
+    g.fillStyle = '#151517'; g.fillRect(0, 0, w, h);
+    const img = g.getImageData(0, 0, w, h), d = img.data;
+    for (let i = 0; i < d.length; i += 4) {
+      const n = (Math.random() - 0.5) * 11;
+      d[i] += n; d[i + 1] += n; d[i + 2] += n * 0.95;
+    }
+    g.putImageData(img, 0, 0);
+    for (const cx of [w * 0.30, w * 0.70]) {
+      const grad = g.createLinearGradient(cx - 34, 0, cx + 34, 0);
+      grad.addColorStop(0, 'rgba(58,58,60,0)');
+      grad.addColorStop(0.5, 'rgba(58,58,60,0.45)');
+      grad.addColorStop(1, 'rgba(58,58,60,0)');
+      g.fillStyle = grad; g.fillRect(cx - 34, 0, 68, h);
+    }
+    for (let i = 0; i < 16; i++) {
+      const pw = 30 + Math.random() * 90, ph = 30 + Math.random() * 150;
+      const px = Math.random() * (w - pw), py = Math.random() * (h - ph);
+      g.fillStyle = 'rgba(7,7,8,' + (0.45 + Math.random() * 0.3) + ')';
+      g.fillRect(px, py, pw, ph);
+      g.strokeStyle = 'rgba(44,44,46,0.45)'; g.lineWidth = 2; g.strokeRect(px, py, pw, ph);
+    }
+    for (let i = 0; i < 60; i++) {
+      let x = Math.random() * w, y = Math.random() * h;
+      g.strokeStyle = 'rgba(4,4,5,0.8)'; g.lineWidth = 1 + Math.random();
+      g.beginPath(); g.moveTo(x, y);
+      for (let k = 0; k < 6; k++) { x += (Math.random() - 0.5) * 26; y += Math.random() * 30; g.lineTo(x, y); }
+      g.stroke();
+    }
+    for (let i = 0; i < 90; i++) {
+      const side = Math.random() > 0.5;
+      const x0 = side ? w * (0.93 + Math.random() * 0.07) : Math.random() * w * 0.07;
+      const y = Math.random() * h;
+      const gr = g.createLinearGradient(x0, y, x0 + (side ? -70 : 70), y + 26);
+      gr.addColorStop(0, 'rgba(168,142,104,0.30)');
+      gr.addColorStop(1, 'rgba(196,168,126,0)');
+      g.fillStyle = gr;
+      g.beginPath(); g.ellipse(x0, y, 40 + Math.random() * 40, 5 + Math.random() * 10, 0.03, 0, 7); g.fill();
+    }
+    const t = new THREE.CanvasTexture(cv);
+    t.wrapS = t.wrapT = THREE.RepeatWrapping;
+    t.colorSpace = THREE.SRGBColorSpace;
+    t.anisotropy = maxAniso;
+    return t;
+  }
+  const tarmacTex = makeTarmacTexture();
+  const roadMat = new THREE.MeshStandardMaterial({
+    map: makeRoadTexture(), roughness: 0.95, metalness: 0.0, side: THREE.DoubleSide,
+    normalMap: nrm, normalScale: new THREE.Vector2(0.85, 0.85)
+  });
+  roadMat.onBeforeCompile = (sh) => {
+    sh.uniforms.uTarmac = { value: tarmacTex };
+    sh.vertexShader = sh.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec2 vRoadUv;\nattribute float aSurf;\nvarying float vSurf;\nvarying float vWZ;')
+      .replace('#include <uv_vertex>', '#include <uv_vertex>\nvRoadUv = uv;\nvSurf = aSurf;\nvWZ = (modelMatrix * vec4(transformed,1.0)).z;');
+    sh.fragmentShader = sh.fragmentShader
+      .replace('#include <common>', `#include <common>
+        varying vec2 vRoadUv; varying float vSurf; varying float vWZ; uniform sampler2D uTarmac;
+        float h21(vec2 p){ return fract(sin(dot(p, vec2(41.3, 289.1))) * 43758.5453); }
+        float vnoise(vec2 p){ vec2 i=floor(p), f=fract(p); f=f*f*(3.0-2.0*f);
+          return mix(mix(h21(i),h21(i+vec2(1,0)),f.x), mix(h21(i+vec2(0,1)),h21(i+vec2(1,1)),f.x), f.y); }`)
+      .replace('#include <map_fragment>', `
+        vec3 base = texture2D(map, vMapUv).rgb;
+        base = mix(vec3(dot(base, vec3(0.299,0.587,0.114))) * vec3(1.10, 1.00, 0.86), base, 0.30);
+        float u = vRoadUv.x;
+        float rutL = exp(-pow((u - 0.30) / 0.085, 2.0));
+        float rutR = exp(-pow((u - 0.70) / 0.085, 2.0));
+        float crown = exp(-pow((u - 0.50) / 0.16, 2.0));
+        base *= 1.0 - 0.09 * (rutL + rutR) + 0.05 * crown;
+        base = mix(base, base * vec3(1.06, 1.02, 0.94), crown * 0.7);
+        float edge = smoothstep(0.30, 0.0, u) + smoothstep(0.70, 1.0, u);
+        float n1 = vnoise(vec2(u * 26.0, vRoadUv.y * 90.0));
+        base = mix(base, base * vec3(1.14, 1.06, 0.92), clamp(edge, 0.0, 1.0) * (0.35 + n1 * 0.5));
+        base *= mix(0.88, 1.12, vnoise(vec2(u * 7.0, vRoadUv.y * 13.0)));
+        // low-frequency patchiness along the length: compacted stretches, looser stretches
+        float patchy = vnoise(vec2(vRoadUv.y * 2.3, 11.0));
+        base *= mix(0.90, 1.09, patchy);
+        base = mix(base, base * vec3(1.05, 1.02, 0.95), smoothstep(0.62, 0.95, patchy) * 0.6);
+        // stones sitting proud of the surface
+        float st = vnoise(vec2(u * 90.0, vRoadUv.y * 240.0));
+        base = mix(base, vec3(0.42, 0.37, 0.31), smoothstep(0.86, 0.99, st) * 0.5);
+        vec3 tar = texture2D(uTarmac, vec2(u, vRoadUv.y * 2.0)).rgb;
+        float pn = vnoise(vec2(vRoadUv.y * 3.0, 7.0));
+        tar *= mix(0.94, 1.06, pn);
+        float cr2 = abs(vnoise(vec2(u * 14.0, vRoadUv.y * 46.0)) - 0.5);
+        tar *= mix(0.82, 1.0, smoothstep(0.0, 0.06, cr2));
+        float drift = smoothstep(0.20, 0.0, u) + smoothstep(0.80, 1.0, u);
+        tar = mix(tar, vec3(0.26, 0.22, 0.16), clamp(drift, 0.0, 1.0) * (0.25 + 0.40 * vnoise(vec2(vRoadUv.y * 9.0, 3.0))));
+        float sMix = smoothstep(0.30, 0.70, vSurf);
+        float sandW = smoothstep(770.0, 690.0, vWZ) * smoothstep(60.0, 150.0, vWZ);
+        base *= mix(vec3(1.26, 1.00, 0.74), vec3(1.0), sMix);   // dirt reads clay, not grey
+        base = mix(base, base * vec3(1.22, 1.12, 0.94), sandW * (1.0 - sMix));  // sand track through Ennedi
+        base = mix(base, tar, sMix);
+        base *= vec3(1.05, 0.985, 0.90);   // lift the whole surface toward warm clay
+        float rp = vRoadUv.y;
+        float wB = 1.0 - smoothstep(0.26, 0.34, rp);
+        float wS = smoothstep(0.27, 0.33, rp) * (1.0 - smoothstep(0.40, 0.46, rp));
+        base = mix(base, base * vec3(0.52, 0.50, 0.49), wB * 0.85);
+        base = mix(base, base * vec3(1.12, 0.93, 0.80), wS * 0.70);
+        diffuseColor.rgb *= base;
+        float efade = smoothstep(0.0, 0.028, u) * smoothstep(1.0, 0.972, u);
+        diffuseColor.a *= efade;
+      `);
+  };
+  roadMat.color.setRGB(1.26, 1.22, 1.18);
+  roadMat.transparent = true;
+  roadMat.depthWrite = true;
+  const road = new THREE.Mesh(g, roadMat);
   road.receiveShadow = true;
   scene.add(road);
 }
@@ -447,85 +1052,168 @@ setProgress(0.62);
 let seed = 991117;
 const rand = () => { seed = (seed * 1664525 + 1013904223) % 4294967296; return seed / 4294967296; };
 
-function grassTexture() {
-  const cv = document.createElement('canvas'); cv.width = 128; cv.height = 128;
-  const g = cv.getContext('2d');
-  g.clearRect(0, 0, 128, 128);
-  for (let i = 0; i < 120; i++) {
-    const x = 6 + Math.random() * 116, hgt = 34 + Math.random() * 88, lean = (Math.random() - 0.5) * 40;
-    const c = 104 + Math.random() * 60;
-    g.strokeStyle = `rgba(${c + 26 | 0},${c + 16 | 0},${c * 0.52 | 0},${0.7 + Math.random() * 0.3})`;
-    g.lineWidth = 1 + Math.random() * 1.5;
-    g.beginPath(); g.moveTo(x, 128); g.quadraticCurveTo(x + lean * 0.4, 128 - hgt * 0.6, x + lean, 128 - hgt); g.stroke();
+// --- real grass: procedural tapered blades in a rolling field around the truck ---
+function tuftGeometry(bladeCount, windAz) {
+  const pos = [], nor = [], col = [], idx = [];
+  const cBase = new THREE.Color(0x74663f), cMid = new THREE.Color(0xa8925f), cTip = new THREE.Color(0xc3ad7c);
+  let v = 0;
+  for (let b = 0; b < bladeCount; b++) {
+    const az = windAz + (Math.random() - 0.5) * 2.2;
+    const lean = 0.18 + Math.random() * 0.75;
+    const h = 0.24 + Math.random() * 0.34;
+    const w0 = 0.012 + Math.random() * 0.009;
+    const segs = 3;
+    const dx = Math.cos(az), dz = Math.sin(az);
+    const bx = (Math.random() - 0.5) * 0.22, bz = (Math.random() - 0.5) * 0.22;
+    const sx = -dz, sz = dx;
+    const tint = 0.84 + Math.random() * 0.30;
+    for (let s2 = 0; s2 <= segs; s2++) {
+      const t = s2 / segs;
+      const bend = Math.pow(t, 1.7) * lean;
+      const y = h * t * Math.cos(bend * 0.9);
+      const out = h * t * Math.sin(bend * 0.9) * 1.15;
+      const w = w0 * (1 - t * 0.85) * (1 - t * 0.35);
+      const cx = bx + dx * out, cz = bz + dz * out;
+      const c = t < 0.5 ? cBase.clone().lerp(cMid, t * 2) : cMid.clone().lerp(cTip, (t - 0.5) * 2);
+      c.multiplyScalar(tint);
+      pos.push(cx - sx * w, y, cz - sz * w, cx + sx * w, y, cz + sz * w);
+      nor.push(-0.50, 0.86, 0.04, -0.50, 0.86, 0.04);
+      col.push(c.r, c.g, c.b, c.r, c.g, c.b);
+    }
+    for (let s2 = 0; s2 < segs; s2++) {
+      const a = v + s2 * 2;
+      idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
+    }
+    v += (segs + 1) * 2;
   }
-  const t = new THREE.CanvasTexture(cv);
-  t.colorSpace = THREE.SRGBColorSpace;
-  return t;
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+  g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  g.setIndex(idx);
+  return g;
 }
-{
-  const geo = new THREE.PlaneGeometry(1.7, 1.25);
-  geo.translate(0, 0.62, 0);
-  const mat = new THREE.MeshStandardMaterial({
-    map: grassTexture(), transparent: true, alphaTest: 0.35, side: THREE.DoubleSide,
-    roughness: 1, metalness: 0, color: 0xa89a68
+function patchNoise(x, z) {
+  const sc = 0.055;
+  const xi = Math.floor(x * sc), zi = Math.floor(z * sc);
+  const hsh = (a, b) => { const n = Math.sin(a * 127.1 + b * 311.7) * 43758.5453; return n - Math.floor(n); };
+  const fx = x * sc - xi, fz = z * sc - zi;
+  const u = fx * fx * (3 - 2 * fx), v = fz * fz * (3 - 2 * fz);
+  return (hsh(xi, zi) * (1 - u) + hsh(xi + 1, zi) * u) * (1 - v)
+       + (hsh(xi, zi + 1) * (1 - u) + hsh(xi + 1, zi + 1) * u) * v;
+}
+const GRASS_R = 76;
+const grassField = (() => {
+  const mats = new THREE.MeshStandardMaterial({
+    vertexColors: true, roughness: 1, metalness: 0, side: THREE.DoubleSide
   });
-  const COUNT = 9000;
-  const inst = new THREE.InstancedMesh(geo, mat, COUNT * 2);
-  const m = new THREE.Matrix4(), q = new THREE.Quaternion(), sc = new THREE.Vector3(), p = new THREE.Vector3();
+  mats.onBeforeCompile = (sh) => {
+    sh.vertexShader = sh.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying float vGD;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvGD = length((modelMatrix * vec4(transformed,1.0)).xyz - cameraPosition);');
+    sh.fragmentShader = sh.fragmentShader
+      .replace('#include <common>', '#include <common>\nvarying float vGD;')
+      .replace('#include <color_fragment>', `#include <color_fragment>
+        diffuseColor.rgb *= 0.76;
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(dot(diffuseColor.rgb, vec3(0.33))) * vec3(1.04, 0.98, 0.88), 0.30);
+        float gd = smoothstep(18.0, 95.0, vGD);
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.40, 0.31, 0.24), gd * 0.62);
+      `);
+  };
+  const geos = [tuftGeometry(11, 0.9), tuftGeometry(15, 0.6), tuftGeometry(8, 1.3), tuftGeometry(12, 2.4)];
+  const CAP = CAPMODE ? 520 : 1750;
+  const meshes = geos.map(g => {
+    const im = new THREE.InstancedMesh(g, mats, CAP);
+    im.receiveShadow = true;
+    im.frustumCulled = false;
+    im.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    scene.add(im);
+    return im;
+  });
+  const NV = 4;
+  const px = new Float32Array(CAP * NV), pz = new Float32Array(CAP * NV);
+  const cnt = [0, 0, 0, 0];
+  const m = new THREE.Matrix4(), q = new THREE.Quaternion(), sc = new THREE.Vector3(), pv = new THREE.Vector3();
   const up = new THREE.Vector3(0, 1, 0);
-  let i = 0;
-  for (let n = 0; n < COUNT; n++) {
-    let x, z, tries = 0, d = 0;
-    do {
-      const i0 = Math.floor(rand() * roadSamples.length);
-      const spread = 26 + rand() * 150;
-      const s0 = roadSamples[i0];
-      x = s0.x + (rand() - 0.5) * 2 * spread;
-      z = s0.z + (rand() - 0.5) * 2 * spread;
-      d = roadDistance(x, z).d;
-      tries++;
-    } while ((d < 4.2 || Math.abs(x) > HALF * 0.97 || Math.abs(z) > HALF * 0.97) && tries < 24);
+  function put(vi, i2, x, z) {
     const y = terrainH(x, z);
-    const s = 0.45 + rand() * 1.15;
-    for (let k = 0; k < 2; k++) {
-      p.set(x, y, z);
-      q.setFromAxisAngle(up, rand() * Math.PI + k * Math.PI / 2);
-      sc.set(s * (0.8 + rand() * 0.5), s, 1);
-      m.compose(p, q, sc);
-      inst.setMatrixAt(i++, m);
+    const s3 = 0.95 + rand() * 0.78;
+    pv.set(x, y, z);
+    q.setFromEuler(new THREE.Euler((rand() - 0.5) * 0.42, rand() * 6.283, (rand() - 0.5) * 0.42));
+    sc.set(s3, s3 * (0.34 + rand() * 0.74), s3);
+    m.compose(pv, q, sc);
+    meshes[vi].setMatrixAt(i2, m);
+    px[vi * CAP + i2] = x; pz[vi * CAP + i2] = z;
+  }
+  function trySpot(cx, cz) {
+    for (let t = 0; t < 6; t++) {
+      const a = rand() * 6.283, rr = GRASS_R * Math.sqrt(rand());
+      const x = cx + Math.cos(a) * rr, z = cz + Math.sin(a) * rr;
+      const rd = roadDistance(x, z).d;
+      if (rd < 6.2 || rd > 200) continue;
+      const hc = terrainH(x, z);
+      const avg = (terrainH(x + 6, z) + terrainH(x - 6, z) + terrainH(x, z + 6) + terrainH(x, z - 6)) * 0.25;
+      const hollow = clamp((avg - hc) * 2.2, 0, 1);
+      const pn = patchNoise(x, z);
+      const edge = rd < 9 ? 0.75 : 1.0;
+      const north = 1.0 - sstep(680, 900, z);
+      const accept = (clamp((pn - 0.52) * 4.4, 0, 1) * (0.55 + 0.5 * hollow)) * 0.45 * edge * (0.05 + 0.95 * north) * ((z < 700 && z > 80) ? 0.13 : 1.0);
+      if (rand() < accept) return [x, z];
+    }
+    return null;
+  }
+  function refill(cx, cz) {
+    for (let vi = 0; vi < NV; vi++) {
+      for (let i2 = 0; i2 < cnt[vi]; i2++) {
+        const x = px[vi * CAP + i2], z = pz[vi * CAP + i2];
+        const dx = x - cx, dz = z - cz;
+        if (dx * dx + dz * dz > GRASS_R * GRASS_R * 0.82) {
+          const spot = trySpot(cx, cz);
+          if (spot) put(vi, i2, spot[0], spot[1]);
+        }
+      }
+      meshes[vi].instanceMatrix.needsUpdate = true;
     }
   }
-  inst.count = i;
-  inst.frustumCulled = false;
-  inst.receiveShadow = true;
-  scene.add(inst);
+  function fill(cx, cz) {
+    for (let vi = 0; vi < NV; vi++) {
+      for (let i2 = 0; i2 < CAP; i2++) {
+        const spot = trySpot(cx, cz);
+        if (spot) put(vi, i2, spot[0], spot[1]);
+      }
+      cnt[vi] = CAP;
+      meshes[vi].count = CAP;
+      meshes[vi].instanceMatrix.needsUpdate = true;
+    }
+  }
+  return { fill, refill };
+})();
+{
+  const g0 = roadSamples[6] || { x: 0, z: 0 };
+  const __seedPreGrass = seed;
+  grassField.fill(g0.x, g0.z);
+  seed = __seedPreGrass; // grass must not shift the random stream that lays out the towns
 }
-function scatter(geo, mat, count, minRoad, sMin, sMax, cast) {
+let grassAnchorX = (roadSamples[6] || { x: 0 }).x, grassAnchorZ = (roadSamples[6] || { z: 0 }).z;
+function scatter(geo, mat, count, minRoad, sMin, sMax, cast, skipCanyon) {
   const inst = new THREE.InstancedMesh(geo, mat, count);
   const m = new THREE.Matrix4(), q = new THREE.Quaternion(), sc = new THREE.Vector3(), p = new THREE.Vector3();
   const up = new THREE.Vector3(0, 1, 0);
+  let kept = 0;
   for (let n = 0; n < count; n++) {
     let x, z, tries = 0;
-    do {
-      if (rand() < 0.75) {
-        const i0 = Math.floor(rand() * roadSamples.length);
-        const spread = 18 + rand() * 120;
-        x = roadSamples[i0].x + (rand() - 0.5) * 2 * spread;
-        z = roadSamples[i0].z + (rand() - 0.5) * 2 * spread;
-      } else {
-        x = (rand() - 0.5) * SIZE * 0.97; z = (rand() - 0.5) * SIZE * 0.97;
-      }
-      tries++;
-    } while ((roadDistance(x, z).d < minRoad || Math.abs(x) > HALF * 0.97 || Math.abs(z) > HALF * 0.97) && tries < 24);
+    do { x = (rand() - 0.5) * SIZE * 0.97; z = (rand() - 0.5) * SIZE * 0.97; tries++; }
+    while (roadDistance(x, z).d < minRoad && tries < 20);
+    if (skipCanyon && z < 700 && z > 80) continue;
     const y = terrainH(x, z), s = sMin + rand() * (sMax - sMin);
     p.set(x, y, z);
     q.setFromAxisAngle(up, rand() * 6.283);
     sc.set(s * (0.85 + rand() * 0.4), s * (0.55 + rand() * 0.55), s * (0.85 + rand() * 0.4));
     m.compose(p, q, sc);
-    inst.setMatrixAt(n, m);
+    inst.setMatrixAt(kept++, m);
   }
+  inst.count = kept;
   inst.castShadow = !!cast;
-  inst.frustumCulled = false;
   inst.receiveShadow = true;
   scene.add(inst);
 }
@@ -537,11 +1225,117 @@ function scatter(geo, mat, count, minRoad, sMin, sMax, cast) {
     pos.setXYZ(i, pos.getX(i) * f, pos.getY(i) * f, pos.getZ(i) * f);
   }
   shrubGeo.computeVertexNormals();
-  scatter(shrubGeo, new THREE.MeshStandardMaterial({ color: 0x5b6440, roughness: 0.95, flatShading: true }), 2400, 4.6, 0.6, 1.8, true);
-  scatter(new THREE.DodecahedronGeometry(1, 0), new THREE.MeshStandardMaterial({ color: 0x776555, roughness: 0.93, flatShading: true }), 420, 4.5, 0.2, 0.9, true);
+  scatter(shrubGeo, new THREE.MeshStandardMaterial({ color: 0x5d6040, roughness: 0.95, flatShading: true }), 1100, 5.5, 0.6, 2.0, true, true);
+  scatter(new THREE.DodecahedronGeometry(1, 0), new THREE.MeshStandardMaterial({ color: 0x776555, roughness: 0.93, flatShading: true }), 420, 4.5, 0.2, 0.9, true, true);
 }
-// acacias
+// basalt rubble: broken lava and scree along the Tibesti stretch of the track.
+// Cast shadows so the low sun throws hard, long shadows across the road.
+function rubbleField(count, sLo, sHi, rMin, rMax, sMin, sMax, tintA, tintB) {
+  const geo = new THREE.DodecahedronGeometry(1, 0);
+  const gp = geo.attributes.position;
+  for (let i = 0; i < gp.count; i++) {
+    const vx = gp.getX(i), vy = gp.getY(i), vz = gp.getZ(i);
+    const h = Math.sin(vx * 12.9898 + vy * 78.233 + vz * 37.719) * 43758.5453;
+    const f = 0.90 + (h - Math.floor(h)) * 0.20;
+    gp.setXYZ(i, vx * f, vy * f * 0.78, vz * f);
+  }
+  geo.computeVertexNormals();
+  const mat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.94, metalness: 0.0, flatShading: true });
+  const inst = new THREE.InstancedMesh(geo, mat, count);
+  const m = new THREE.Matrix4(), q = new THREE.Quaternion(), sc = new THREE.Vector3(), p = new THREE.Vector3();
+  const eu = new THREE.Euler();
+  const ca = new THREE.Color(tintA), cb = new THREE.Color(tintB), cc = new THREE.Color();
+  const lo = Math.floor(sLo * (roadSamples.length - 1)), hi = Math.floor(sHi * (roadSamples.length - 1));
+  let n2 = 0;
+  for (let n = 0; n < count; n++) {
+    const s0 = roadSamples[lo + ((rand() * Math.max(1, hi - lo)) | 0)];
+    const a = rand() * 6.283, rad = rMin + Math.pow(rand(), 1.5) * (rMax - rMin);
+    const x = s0.x + Math.cos(a) * rad, z = s0.z + Math.sin(a) * rad;
+    if (roadDistance(x, z).d < 4.4) continue;
+    const y = terrainH(x, z);
+    const s = sMin + Math.pow(rand(), 2.2) * (sMax - sMin);
+    p.set(x, y + s * 0.18, z);
+    eu.set(rand() * 0.6, rand() * 6.283, rand() * 0.6);
+    q.setFromEuler(eu);
+    sc.set(s * (0.8 + rand() * 0.5), s * (0.55 + rand() * 0.5), s * (0.8 + rand() * 0.5));
+    m.compose(p, q, sc);
+    inst.setMatrixAt(n2, m);
+    cc.copy(ca).lerp(cb, rand());
+    inst.setColorAt(n2, cc);
+    n2++;
+  }
+  inst.count = n2;
+  inst.castShadow = true;
+  inst.receiveShadow = true;
+  inst.frustumCulled = false;
+  scene.add(inst);
+}
+// sandstone blocks that have come off the walls: talus at the foot, through the canyon
+const talusTex = (() => {
+  const t = new THREE.TextureLoader().load('./mat/rock_diff_1k.jpg');
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = maxAniso;
+  return t;
+})();
+const talusNrm = (() => {
+  const t = new THREE.TextureLoader().load('./mat/rock_nor_gl_1k.jpg');
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.anisotropy = maxAniso;
+  return t;
+})();
+function talusField(count, sLo, sHi, rMin, rMax, sMin, sMax) {
+  const geo = new THREE.BoxGeometry(1.0, 1.0, 0.92, 3, 3, 3);
+  const gp = geo.attributes.position;
+  for (let i = 0; i < gp.count; i++) {
+    const vx = gp.getX(i), vy = gp.getY(i), vz = gp.getZ(i);
+    const h = Math.sin(vx * 12.9898 + vy * 78.233 + vz * 37.719) * 43758.5453;
+    const f = 0.74 + (h - Math.floor(h)) * 0.46;
+    const h2 = Math.sin(vx * 41.13 + vy * 17.71 + vz * 63.29) * 24634.6345;
+    const g = 0.93 + (h2 - Math.floor(h2)) * 0.14;
+    gp.setXYZ(i, vx * f * g, vy * (0.94 + (h - Math.floor(h)) * 0.16), vz * f * g);
+  }
+  geo.computeVertexNormals();
+  const mat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.95, metalness: 0, flatShading: true, map: talusTex, normalMap: talusNrm, normalScale: new THREE.Vector2(0.7, 0.7) });
+  mat.color.setRGB(1.34, 1.22, 1.08);
+  const inst = new THREE.InstancedMesh(geo, mat, count);
+  const m = new THREE.Matrix4(), q = new THREE.Quaternion(), sc = new THREE.Vector3(), p = new THREE.Vector3(), eu = new THREE.Euler();
+  const ca = new THREE.Color(0xe2cdae), cb = new THREE.Color(0xa88e73), cc = new THREE.Color();
+  const lo = Math.floor(sLo * (roadSamples.length - 1)), hi = Math.floor(sHi * (roadSamples.length - 1));
+  let n2 = 0;
+  for (let n = 0; n < count; n++) {
+    const s0 = roadSamples[lo + ((rand() * Math.max(1, hi - lo)) | 0)];
+    const side = rand() < 0.5 ? -1 : 1;
+    const a = rand() * 6.283;
+    const rad = rMin + Math.pow(rand(), 1.4) * (rMax - rMin);
+    const x = s0.x + Math.cos(a) * rad, z = s0.z + Math.sin(a) * rad;
+    const rd = roadDistance(x, z).d;
+    if (rd < 4.6 || rd > 46) continue;
+    const y = terrainH(x, z);
+    const sz = sMin + Math.pow(rand(), 2.0) * (sMax - sMin);
+    p.set(x, y + sz * 0.32, z);
+    eu.set(rand() * 0.7, rand() * 6.283, rand() * 0.7);
+    q.setFromEuler(eu);
+    sc.set(sz * (0.86 + rand() * 0.30), sz * (1.02 + rand() * 0.50), sz * (0.86 + rand() * 0.30));
+    m.compose(p, q, sc);
+    inst.setMatrixAt(n2, m);
+    cc.copy(ca).lerp(cb, rand() * rand());
+    inst.setColorAt(n2, cc);
+    n2++;
+  }
+  inst.count = n2;
+  inst.castShadow = true;
+  inst.receiveShadow = true;
+  inst.frustumCulled = false;
+  scene.add(inst);
+}
+talusField(CAPMODE ? 220 : 520, 0.30, 0.46, 6, 52, 0.50, 3.6);
 {
+  rubbleField(CAPMODE ? 320 : 900, 0.00, 0.34, 4.6, 95, 0.10, 0.85, 0x2b2723, 0x6b6157);  // gravel and fist-size lava
+  rubbleField(CAPMODE ? 120 : 300, 0.00, 0.34, 6.0, 115, 0.7, 2.1, 0x3a352f, 0x6b6157);    // boulders
+}
+// acacias (retired: replaced by photo billboards below)
+if (false) {
   const trunkMat = new THREE.MeshStandardMaterial({ color: 0x453629, roughness: 0.95 });
   const leafMat = new THREE.MeshStandardMaterial({ color: 0x3c4722, roughness: 0.92, flatShading: true });
   const group = new THREE.Group();
@@ -585,6 +1379,7 @@ function scatter(geo, mat, count, minRoad, sMin, sMax, cast) {
     const tx = b.x - a.x, tz = b.z - a.z, len = Math.hypot(tx, tz) || 1;
     const nx = -tz / len, nz = tx / len;
     const x = s.x + nx * 10.5, z = s.z + nz * 10.5, y = terrainH(x, z);
+    if (z < 700 && z > 80) continue;   // no poles through the canyon
     const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.15, 7.4, 6), poleMat);
     pole.position.set(x, y + 3.7, z);
     pole.castShadow = true;
@@ -600,22 +1395,981 @@ function scatter(geo, mat, count, minRoad, sMin, sMax, cast) {
 setProgress(0.78);
 
 // ============================================================ HILUX
-const truck = new THREE.Group();
-const truckBody = new THREE.Group();
-truck.add(truckBody);
+function buildHilux() {
+  const root = new THREE.Group();
+  const body = new THREE.Group();
+  root.add(body);
+
+  const paint = new THREE.MeshPhysicalMaterial({
+    color: 0xece9e2, metalness: 0.35, roughness: 0.28,
+    clearcoat: 1.0, clearcoatRoughness: 0.16, envMapIntensity: 1.0
+  });
+  const plastic = new THREE.MeshStandardMaterial({ color: 0x1c1e21, roughness: 0.75, metalness: 0.15 });
+  const chrome = new THREE.MeshStandardMaterial({ color: 0xc4c7cb, metalness: 1.0, roughness: 0.18 });
+  const glass = new THREE.MeshPhysicalMaterial({
+    color: 0x0d1319, metalness: 0.1, roughness: 0.05, transparent: true, opacity: 0.82,
+    envMapIntensity: 1.6, clearcoat: 1.0
+  });
+  const lampMat = new THREE.MeshStandardMaterial({ color: 0xfff6e2, emissive: 0xffe6b8, emissiveIntensity: 0.25, roughness: 0.15, metalness: 0.1 });
+  const redMat = new THREE.MeshStandardMaterial({ color: 0x7d1512, emissive: 0x400604, emissiveIntensity: 0.3, roughness: 0.35 });
+
+  const add = (geo, mat, x, y, z, rx = 0, ry = 0, rz = 0, parent = body) => {
+    const m = new THREE.Mesh(geo, mat);
+    m.position.set(x, y, z);
+    m.rotation.set(rx, ry, rz);
+    m.castShadow = true; m.receiveShadow = true;
+    parent.add(m);
+    return m;
+  };
+
+  const HW = 0.90;            // half width
+  const zF = 2.62, zR = -2.62;
+
+  // --- cab + bonnet as one extruded side profile
+  {
+    const shape = new THREE.Shape();
+    const pts = [
+      [2.62, 0.60], [2.62, 0.96], [2.56, 1.18], [2.46, 1.24],
+      [1.02, 1.28], [0.96, 1.31], [0.34, 1.83], [-0.70, 1.86],
+      [-0.80, 1.30], [-0.86, 1.26], [-0.86, 0.60]
+    ];
+    shape.moveTo(pts[0][0], pts[0][1]);
+    for (let i = 1; i < pts.length; i++) shape.lineTo(pts[i][0], pts[i][1]);
+    shape.closePath();
+    const geo = new THREE.ExtrudeGeometry(shape, {
+      depth: HW * 2, bevelEnabled: true, bevelThickness: 0.035, bevelSize: 0.035, bevelSegments: 2, steps: 1
+    });
+    geo.rotateY(-Math.PI / 2);
+    geo.translate(HW, 0, 0);
+    const m = new THREE.Mesh(geo, paint);
+    m.castShadow = true; m.receiveShadow = true;
+    body.add(m);
+  }
+  // --- bed: floor, sides, tailgate, headboard
+  add(new RoundedBoxGeometry(HW * 2 - 0.10, 0.30, 1.72, 2, 0.03), paint, 0, 0.80, -1.75);
+  add(new RoundedBoxGeometry(0.09, 0.44, 1.74, 2, 0.03), paint, HW - 0.05, 1.12, -1.75);
+  add(new RoundedBoxGeometry(0.09, 0.44, 1.74, 2, 0.03), paint, -HW + 0.05, 1.12, -1.75);
+  add(new RoundedBoxGeometry(HW * 2, 0.44, 0.09, 2, 0.03), paint, 0, 1.12, zR + 0.02);
+  add(new RoundedBoxGeometry(HW * 2, 0.42, 0.09, 2, 0.03), paint, 0, 1.10, -0.90);
+  // bed rail caps
+  add(new THREE.BoxGeometry(0.11, 0.045, 1.74), plastic, HW - 0.05, 1.35, -1.75);
+  add(new THREE.BoxGeometry(0.11, 0.045, 1.74), plastic, -HW + 0.05, 1.35, -1.75);
+  add(new THREE.BoxGeometry(HW * 2, 0.045, 0.11), plastic, 0, 1.35, zR + 0.02);
+  // tailgate panel detail
+  add(new THREE.BoxGeometry(HW * 2 - 0.26, 0.24, 0.03), plastic, 0, 1.10, zR - 0.02);
+  add(new THREE.BoxGeometry(0.34, 0.05, 0.05), chrome, 0, 1.22, zR - 0.05);
+
+  // --- glass
+  add(new THREE.BoxGeometry(HW * 2 - 0.30, 0.68, 0.05), glass, 0, 1.56, 0.64, -0.80);
+  add(new THREE.BoxGeometry(HW * 2 - 0.34, 0.44, 0.04), glass, 0, 1.60, -0.79, 0.14);
+  for (const sx of [1, -1]) {
+    add(new THREE.BoxGeometry(0.03, 0.42, 1.24), glass, sx * (HW - 0.02), 1.58, 0.06);
+  }
+  // pillars / door frames (dark, thin)
+  for (const sx of [1, -1]) {
+    add(new THREE.BoxGeometry(0.045, 0.56, 0.07), plastic, sx * (HW - 0.01), 1.58, -0.62);
+    add(new THREE.BoxGeometry(0.045, 0.56, 0.07), plastic, sx * (HW - 0.01), 1.58, 0.68);
+    // door seam
+    add(new THREE.BoxGeometry(0.012, 0.52, 0.012), plastic, sx * (HW + 0.005), 1.02, -0.10);
+    // door handle
+    add(new THREE.BoxGeometry(0.05, 0.05, 0.20), chrome, sx * (HW + 0.02), 1.14, 0.20);
+    add(new THREE.BoxGeometry(0.05, 0.05, 0.20), chrome, sx * (HW + 0.02), 1.14, -0.72);
+  }
+
+  // --- wheel wells + flares
+  for (const zz of [1.55, -1.60]) {
+    for (const sx of [1, -1]) {
+      add(new THREE.BoxGeometry(0.03, 0.60, 1.02), plastic, sx * (HW + 0.005), 0.86, zz);
+      const arch = new THREE.Mesh(new THREE.TorusGeometry(0.56, 0.055, 6, 14, Math.PI), plastic);
+      arch.position.set(sx * (HW + 0.01), 0.78, zz);
+      arch.rotation.set(Math.PI / 2, 0, 0);
+      arch.rotation.z = Math.PI / 2;
+      arch.castShadow = true;
+      body.add(arch);
+    }
+  }
+  // side steps
+  for (const sx of [1, -1]) add(new RoundedBoxGeometry(0.13, 0.07, 1.9, 2, 0.03), plastic, sx * (HW + 0.02), 0.66, -0.15);
+
+  // --- front end
+  add(new RoundedBoxGeometry(HW * 2 + 0.04, 0.24, 0.22, 2, 0.05), plastic, 0, 0.70, zF + 0.10);
+  add(new THREE.BoxGeometry(1.42, 0.30, 0.07), plastic, 0, 1.06, zF + 0.02);
+  add(new THREE.BoxGeometry(1.42, 0.055, 0.09), chrome, 0, 1.14, zF + 0.03);
+  add(new THREE.BoxGeometry(1.42, 0.055, 0.09), chrome, 0, 1.04, zF + 0.03);
+  add(new THREE.BoxGeometry(1.42, 0.055, 0.09), chrome, 0, 0.94, zF + 0.03);
+  for (const sx of [1, -1]) {
+    add(new THREE.BoxGeometry(0.36, 0.15, 0.08), lampMat, sx * 0.62, 1.07, zF + 0.04);
+    add(new THREE.BoxGeometry(0.12, 0.10, 0.07), redMat, sx * 0.80, 0.86, zF + 0.06);
+  }
+  // rear bumper
+  add(new RoundedBoxGeometry(HW * 2 + 0.06, 0.16, 0.18, 2, 0.04), chrome, 0, 0.68, zR - 0.08);
+  for (const sx of [1, -1]) add(new THREE.BoxGeometry(0.14, 0.30, 0.06), redMat, sx * 0.78, 1.12, zR - 0.05);
+  // mirrors
+  for (const sx of [1, -1]) {
+    add(new THREE.BoxGeometry(0.09, 0.07, 0.09), plastic, sx * (HW + 0.08), 1.42, 0.80);
+    add(new RoundedBoxGeometry(0.10, 0.18, 0.13, 2, 0.03), plastic, sx * (HW + 0.14), 1.44, 0.80);
+  }
+  // snorkel
+  add(new THREE.CylinderGeometry(0.055, 0.055, 0.90, 8), plastic, HW - 0.06, 1.55, 1.02, 0.06, 0, 0.02);
+  add(new THREE.BoxGeometry(0.14, 0.10, 0.18), plastic, HW - 0.02, 1.98, 0.78);
+  // mud flaps
+  for (const sx of [1, -1]) add(new THREE.BoxGeometry(0.26, 0.30, 0.02), plastic, sx * 0.74, 0.45, -2.30);
+
+  // --- cargo: three sacks, a wooden crate and a jerrycan
+  const sackA = new THREE.MeshStandardMaterial({ color: 0xb09a6a, roughness: 0.97 });
+  const sackB = new THREE.MeshStandardMaterial({ color: 0x4e5c34, roughness: 0.97 });
+  const sackC = new THREE.MeshStandardMaterial({ color: 0xcbb489, roughness: 0.97 });
+  const crateM = new THREE.MeshStandardMaterial({ color: 0x9a7442, roughness: 0.92 });
+  const canMat = new THREE.MeshStandardMaterial({ color: 0x2c4527, roughness: 0.5, metalness: 0.4 });
+  const BED = 1.02;                       // bed floor height
+  // sacks lie on their side, each with a slight lean
+  add(new RoundedBoxGeometry(0.62, 0.34, 0.40, 3, 0.12), sackA, -0.44, BED + 0.17, -1.34, 0, 0.14);
+  add(new RoundedBoxGeometry(0.60, 0.33, 0.39, 3, 0.12), sackB, -0.40, BED + 0.17, -1.86, 0, -0.19);
+  add(new RoundedBoxGeometry(0.58, 0.32, 0.38, 3, 0.12), sackC, 0.30, BED + 0.16, -1.72, 0, 0.32);
+  // a crate with visible slats, stacked against the tailgate
+  add(new THREE.BoxGeometry(0.56, 0.46, 0.46), crateM, 0.44, BED + 0.23, -2.26);
+  add(new THREE.BoxGeometry(0.58, 0.05, 0.48), crateM, 0.44, BED + 0.46, -2.26);
+  add(new THREE.BoxGeometry(0.10, 0.47, 0.47), new THREE.MeshStandardMaterial({ color: 0x5c4326, roughness: 0.95 }), 0.44, BED + 0.24, -2.26);
+  // a jerrycan standing beside the crate
+  add(new THREE.BoxGeometry(0.20, 0.44, 0.32), canMat, -0.62, BED + 0.22, -2.20);
+  add(new THREE.CylinderGeometry(0.05, 0.05, 0.09, 8), canMat, -0.62, BED + 0.47, -2.34);
+
+  // --- wheels
+  const tyreMat = new THREE.MeshStandardMaterial({ color: 0x121316, roughness: 0.96 });
+  const rimMat = new THREE.MeshStandardMaterial({ color: 0xb0b2b5, metalness: 0.9, roughness: 0.3 });
+  const tyreGeo = new THREE.CylinderGeometry(0.385, 0.385, 0.265, 28, 1, false);
+  const rimGeo = new THREE.CylinderGeometry(0.235, 0.235, 0.272, 22);
+  const hubGeo = new THREE.CylinderGeometry(0.09, 0.09, 0.28, 12);
+  const spokeGeo = new THREE.BoxGeometry(0.05, 0.40, 0.035);
+  const wheelGroups = [];
+  for (const zz of [1.55, -1.60]) {
+    for (const sx of [1, -1]) {
+      const w = new THREE.Group();
+      const tyre = new THREE.Mesh(tyreGeo, tyreMat);
+      tyre.rotation.z = Math.PI / 2;
+      tyre.castShadow = true;
+      w.add(tyre);
+      const rim = new THREE.Mesh(rimGeo, rimMat);
+      rim.rotation.z = Math.PI / 2;
+      w.add(rim);
+      for (let k = 0; k < 6; k++) {
+        const sp = new THREE.Mesh(spokeGeo, rimMat);
+        sp.rotation.x = (k / 6) * Math.PI;
+        sp.position.x = sx * 0.09;
+        w.add(sp);
+      }
+      const hub = new THREE.Mesh(hubGeo, rimMat);
+      hub.rotation.z = Math.PI / 2;
+      w.add(hub);
+      w.position.set(sx * (HW - 0.04), 0.385, zz);
+      body.add(w);
+      wheelGroups.push(w);
+    }
+  }
+  root.traverse(o => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
+  return { root, body, wheels: wheelGroups, glass, lampMat };
+}
+const hilux = buildHilux();
+const truck = hilux.root;
+const truckBody = hilux.body;
+
+// ============================================================ real pickup model
+hilux.body.visible = false;
+window.__truckState = 'loading';
+const __bin = atob(TRUCK_B64);
+const __u8 = new Uint8Array(__bin.length);
+for (let i = 0; i < __bin.length; i++) __u8[i] = __bin.charCodeAt(i);
+new GLTFLoader().parse(__u8.buffer, '', (gltf) => {
+  const m = gltf.scene;
+  m.position.set(0, 0, 0); m.rotation.set(0, 0, 0); m.scale.setScalar(1);
+  m.updateMatrixWorld(true);
+  const raw = new THREE.Box3().setFromObject(m);
+  const rsize = new THREE.Vector3(); raw.getSize(rsize);
+  if (rsize.x > rsize.z) { m.rotation.y = Math.PI / 2; m.updateMatrixWorld(true); }
+  m.rotation.y += Math.PI;
+  m.updateMatrixWorld(true);
+  const b1 = new THREE.Box3().setFromObject(m);
+  const s1 = new THREE.Vector3(); b1.getSize(s1);
+  const k = 5.30 / Math.max(s1.x, s1.z);
+  m.scale.setScalar(k);
+  m.updateMatrixWorld(true);
+  const b2 = new THREE.Box3().setFromObject(m);
+  const c2 = new THREE.Vector3(); b2.getCenter(c2);
+  m.position.set(-c2.x, -b2.min.y, -c2.z);
+  let n = 0;
+  m.traverse((o) => {
+    if (!o.isMesh) return;
+    n++;
+    o.castShadow = true; o.receiveShadow = true;
+    o.frustumCulled = false;
+    o.layers.set(0);
+    if (!window.__first) {
+      const wp = new THREE.Vector3(), ws2 = new THREE.Vector3();
+      o.getWorldPosition(wp); o.getWorldScale(ws2);
+      window.__first = (o.name || o.type) + ' wp ' + wp.toArray().map(v=>+v.toFixed(1)).join('/') +
+        ' sc ' + ws2.toArray().map(v=>+v.toFixed(3)).join('/') + ' mat ' + (o.material && o.material.type) +
+        ' mv ' + (o.material && o.material.visible) + ' v ' + o.visible +
+        ' pos ' + o.geometry.attributes.position.count;
+    }
+    if (o.material) { o.material.visible = true; o.material.transparent = false; o.material.opacity = 1; o.material.depthWrite = true; }
+    const nm = (o.material && o.material.name) || '';
+    if (/^paint/i.test(nm)) {
+      o.material = o.material.clone();
+      (window.__paintMats = window.__paintMats || []).push(o.material);
+      o.material.color.set(0xf3f0e8);
+      o.material.metalness = 0.05;
+      o.material.roughness = 0.42;
+      o.material.transparent = false;
+      o.material.opacity = 1;
+    }
+    if (/glass/i.test(nm)) {
+      o.material = o.material.clone();
+      o.material.transparent = true;
+      o.material.opacity = 0.32;
+      o.material.roughness = 0.08;
+      o.material.metalness = 0.0;
+    }
+  });
+  truck.add(m);
+  // driver in the cab (clothes change in the garage) and the box body of the second vehicle
+  {
+    const drv = new THREE.Group();
+    const skinM = new THREE.MeshStandardMaterial({ color: 0x4a3527, roughness: 0.9 });
+    const shirtM = new THREE.MeshStandardMaterial({ color: 0xd9d2c4, roughness: 0.92 });
+    window.__shirtMat = shirtM;
+    const head = new THREE.Mesh(new THREE.SphereGeometry(0.12, 14, 10), skinM);
+    head.position.set(0.40, 1.60, -0.95);
+    const torso = new THREE.Mesh(new THREE.CylinderGeometry(0.155, 0.185, 0.40, 12), shirtM);
+    torso.position.set(0.40, 1.34, -0.92);
+    drv.add(head); drv.add(torso);
+    truck.add(drv);
+    const boxM = new THREE.MeshStandardMaterial({ color: 0x5b6152, roughness: 0.92, metalness: 0.05 });
+    const boxBody = new THREE.Mesh(new RoundedBoxGeometry(1.92, 0.94, 2.15, 3, 0.05), boxM);
+    boxBody.position.set(0, 1.34, 1.30);
+    boxBody.castShadow = true; boxBody.receiveShadow = true;
+    boxBody.visible = false;
+    truck.add(boxBody);
+    window.__vehBox = boxBody;
+  }
+  applyUpgrades();
+  m.traverse((o) => { o.matrixWorldAutoUpdate = true; o.matrixWorldNeedsUpdate = true; });
+  m.updateMatrixWorld(true);
+  truck.updateMatrixWorld(true);
+  const wb = new THREE.Box3().setFromObject(truck);
+  const ws = new THREE.Vector3(); wb.getSize(ws);
+  window.__truckState = 'ok ' + n;
+  const dg = document.createElement('div');
+  dg.style.cssText = 'position:fixed;left:4px;top:120px;z-index:99;background:#000;color:#0f0;font:10px monospace;padding:3px;white-space:pre;max-width:420px';
+  const cp = camera.position, tp = truck.position;
+  dg.textContent = 'n=' + n + ' raw=' + rsize.toArray().map(v => v.toFixed(2)).join('/') +
+    '\nworld ' + ws.toArray().map(v => v.toFixed(2)).join('/') +
+    '\nmin ' + wb.min.toArray().map(v => v.toFixed(1)).join('/') +
+    ' max ' + wb.max.toArray().map(v => v.toFixed(1)).join('/') +
+    '\ntruck ' + tp.toArray().map(v => v.toFixed(1)).join('/') +
+    ' cam ' + cp.toArray().map(v => v.toFixed(1)).join('/');
+  if (location.search.includes('dbg')) { document.body.appendChild(dg); window.__dbg = dg; }
+  window.__m = m;
+
+  // ---------- dressing: load above the rails, rope net, TD plate, contact shadow
+  const bed = m.getObjectByName('bed') || m;
+  truck.updateMatrixWorld(true);
+  const inv = new THREE.Matrix4().copy(truck.matrixWorld).invert();
+  const bedLocal = new THREE.Box3().setFromObject(bed).applyMatrix4(inv);
+  const bedC = bedLocal.getCenter(new THREE.Vector3());
+  const bedS = bedLocal.getSize(new THREE.Vector3());
+  const bw = 1.50, bl = 1.95, bx = 0, bz = 1.77;
+  const topY = 0.95;
+  const sackA = new THREE.MeshStandardMaterial({ color: 0x6b5c3b, roughness: 0.99, flatShading: true });
+  const sackB = new THREE.MeshStandardMaterial({ color: 0x585436, roughness: 0.99, flatShading: true });
+  const canMat = new THREE.MeshStandardMaterial({ color: 0x2f4a2a, roughness: 0.55, metalness: 0.35 });
+  const ropeMat = new THREE.MeshStandardMaterial({ color: 0x6d5b3d, roughness: 0.95 });
+  const load = new THREE.Group();
+  const rnd = (a, b) => a + Math.random() * (b - a);
+  for (let i = 0; i < 7; i++) {
+    const g = new THREE.SphereGeometry(0.5, 10, 7);
+    g.scale(rnd(0.55, 0.85), rnd(0.36, 0.52), rnd(0.5, 0.78));
+    const sack = new THREE.Mesh(g, Math.random() > 0.5 ? sackA : sackB);
+    sack.position.set(bx + rnd(-bw * 0.3, bw * 0.3), topY + rnd(0.18, 0.42), bz + rnd(-bl * 0.34, bl * 0.34));
+    sack.rotation.set(rnd(-0.15, 0.15), rnd(0, 3.14), rnd(-0.12, 0.12));
+    sack.castShadow = true; sack.receiveShadow = true; load.add(sack);
+  }
+  for (let i = 0; i < 3; i++) {
+    const can = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.44, 0.18), canMat);
+    can.position.set(bx + rnd(-bw * 0.34, bw * 0.34), topY + 0.26, bz + rnd(-bl * 0.3, bl * 0.3));
+    can.rotation.y = rnd(0, 3.14);
+    can.castShadow = true; load.add(can);
+  }
+  const spare = new THREE.Mesh(new THREE.TorusGeometry(0.36, 0.13, 8, 18),
+    new THREE.MeshStandardMaterial({ color: 0x14151a, roughness: 0.95 }));
+  spare.rotation.x = Math.PI / 2;
+  spare.position.set(bx, topY + 0.16, bz - bl * 0.18);
+  spare.castShadow = true; load.add(spare);
+  for (let i = -2; i <= 2; i++) {
+    const a = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.014, bl * 0.98, 4), ropeMat);
+    a.rotation.x = Math.PI / 2;
+    a.position.set(bx + i * bw * 0.19, topY + 0.30, bz);
+    load.add(a);
+    const b = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.014, bw * 0.98, 4), ropeMat);
+    b.rotation.z = Math.PI / 2;
+    b.position.set(bx, topY + 0.30, bz + i * bl * 0.18);
+    load.add(b);
+  }
+  const pcv = document.createElement('canvas'); pcv.width = 128; pcv.height = 48;
+  const pg = pcv.getContext('2d');
+  pg.fillStyle = '#f2efe4'; pg.fillRect(0, 0, 128, 48);
+  pg.strokeStyle = '#2a2a2a'; pg.lineWidth = 3; pg.strokeRect(3, 3, 122, 42);
+  pg.fillStyle = '#1b1b1b'; pg.font = 'bold 28px sans-serif'; pg.textAlign = 'center'; pg.textBaseline = 'middle';
+  pg.fillText('TD 4821', 64, 26);
+  const ptex = new THREE.CanvasTexture(pcv); ptex.colorSpace = THREE.SRGBColorSpace;
+  const plate = new THREE.Mesh(new THREE.PlaneGeometry(0.52, 0.19), new THREE.MeshBasicMaterial({ map: ptex }));
+  plate.position.set(bx, wb.min.y - truck.position.y + 0.55, wb.max.z - truck.position.z + 0.02);
+  load.add(plate);
+  truck.add(load);
+  if (new URLSearchParams(location.search).has('red')) {
+    const rm = new THREE.MeshStandardMaterial({ color: 0xff2222, roughness: 0.6, side: THREE.DoubleSide });
+    m.traverse(o => { if (o.isMesh) { o.material = rm; o.visible = true; } });
+    m.visible = true;
+  }
+  const scv = document.createElement('canvas'); scv.width = 128; scv.height = 256;
+  const sg = scv.getContext('2d');
+  const grd = sg.createRadialGradient(64, 128, 8, 64, 128, 62);
+  grd.addColorStop(0.0, 'rgba(0,0,0,0.85)');
+  grd.addColorStop(0.55, 'rgba(0,0,0,0.55)');
+  grd.addColorStop(1.0, 'rgba(0,0,0,0)');
+  sg.save(); sg.translate(64, 128); sg.scale(1.0, 2.05); sg.translate(-64, -128);
+  sg.fillStyle = grd; sg.fillRect(0, 0, 128, 256); sg.restore();
+  const shTex = new THREE.CanvasTexture(scv); shTex.colorSpace = THREE.SRGBColorSpace;
+  const cs = new THREE.Mesh(new THREE.PlaneGeometry(3.9, 8.6),
+    new THREE.MeshBasicMaterial({ map: shTex, transparent: true, depthWrite: false, opacity: 1.0, fog: true,
+      polygonOffset: true, polygonOffsetFactor: -6, polygonOffsetUnits: -6 }));
+  cs.rotation.x = -Math.PI / 2;
+  cs.position.set(0, 0.13, 0.95);
+  cs.renderOrder = 3;
+  truck.add(cs);
+  console.log('MDBG', JSON.stringify(m.position.toArray()), 'scale', m.scale.x, 'rot', m.rotation.y, 'n', n, 'bbox', JSON.stringify(ws.toArray()), 'truck', JSON.stringify(truck.position.toArray()));
+  console.log('TRUCK ok', n, 'raw', rsize.toArray(), 'world', ws.toArray(), 'truck', tp.toArray(), 'cam', cp.toArray());
+}, (e) => { window.__truckState = 'fail'; const hud2 = document.getElementById('speed'); if (hud2) hud2.textContent = 'TFAIL ' + e; document.title = 'TRUCK FAIL ' + e; document.body.setAttribute('data-truck', 'fail ' + (e && e.message ? e.message : e)); console.log('TRUCK FAIL', e); });
+
+if (new URLSearchParams(location.search).has('bare')) truck.visible = false;
 scene.add(truck);
-const hilux = { root: truck, body: truckBody, wheels: [] };
-loadHilux('./truck.glb', renderer).then(h => {
-  truckBody.add(h.root);
-  hilux.wheels = h.wheels;
-  window.__truckLoaded = true;
-  document.title = 'TRUCK ok size=' + h.box.getSize(new THREE.Vector3()).toArray().map(v=>v.toFixed(2)).join('x') + ' wheels=' + h.wheels.length;
-}).catch(e => { console.error('truck model failed', e); window.__truckErr = String(e); });
 setProgress(0.88);
+
+
+// ============================================================ photo billboards (trees)
+function billboardMaterial(map) {
+  const m = new THREE.MeshBasicMaterial({
+    color: 0x6b7548, map, transparent: false, alphaTest: 0.62, side: THREE.DoubleSide,
+    fog: true, depthWrite: true
+  });
+  m.onBeforeCompile = (sh) => {
+    sh.vertexShader = sh.vertexShader
+      .replace('#include <common>', '#include <common>\nattribute vec3 aCenter;\nattribute vec2 aSize;\nvarying float vDist;')
+      .replace('#include <begin_vertex>', `
+        vec3 transformed = vec3(position);
+        float ang = atan(cameraPosition.x - aCenter.x, cameraPosition.z - aCenter.z);
+        vec3 bRight = vec3(cos(ang), 0.0, -sin(ang));
+        transformed = aCenter + bRight * (position.x * aSize.x) + vec3(0.0, 1.0, 0.0) * (position.y * aSize.y);
+        vDist = length(aCenter.xz - cameraPosition.xz);
+      `);
+    sh.fragmentShader = sh.fragmentShader
+      .replace('#include <common>', '#include <common>\nvarying float vDist;')
+      .replace('#include <map_fragment>', `#include <map_fragment>
+        float hz = smoothstep(90.0, 620.0, vDist);
+        float lum = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(lum) * vec3(1.03, 0.99, 0.93), hz * 0.42);
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.60, 0.53, 0.42), hz * 0.26);
+      `);
+  };
+  return m;
+}
+
+const shadowTex = (() => {
+  const cv = document.createElement('canvas'); cv.width = cv.height = 128;
+  const g = cv.getContext('2d');
+  const grd = g.createRadialGradient(64, 64, 4, 64, 64, 62);
+  grd.addColorStop(0, 'rgba(60,42,26,0.55)');
+  grd.addColorStop(0.55, 'rgba(60,42,26,0.26)');
+  grd.addColorStop(1, 'rgba(60,42,26,0)');
+  g.fillStyle = grd; g.fillRect(0, 0, 128, 128);
+  const t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace; return t;
+})();
+
+const shadowSpots = [];
+function treeFieldRing(url, count, minH, maxH, aspect, rMin, rMax) {
+  const pos = [], uv = [], cen = [], siz = [], idx = [];
+  let v = 0;
+  for (let n = 0; n < count; n++) {
+    const a = rand() * 6.283;
+    const rad = rMin + Math.pow(rand(), 0.75) * (rMax - rMin);
+    const x = Math.cos(a) * rad, z = Math.sin(a) * rad;
+    const y = terrainH(x, z) - 0.2;
+    const h = minH + rand() * (maxH - minH);
+    const w = h * aspect * (0.9 + rand() * 0.25);
+    const quad = [[-0.5, 0], [0.5, 0], [0.5, 1], [-0.5, 1]];
+    const uvs = [[0, 0], [1, 0], [1, 1], [0, 1]];
+    for (let k = 0; k < 4; k++) {
+      pos.push(quad[k][0], quad[k][1], 0);
+      uv.push(uvs[k][0], uvs[k][1]);
+      cen.push(x, y, z);
+      siz.push(w, h);
+    }
+    idx.push(v, v + 1, v + 2, v, v + 2, v + 3);
+    v += 4;
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  geo.setAttribute('aCenter', new THREE.Float32BufferAttribute(cen, 3));
+  geo.setAttribute('aSize', new THREE.Float32BufferAttribute(siz, 2));
+  geo.setIndex(idx);
+  const tex = new THREE.TextureLoader().load(url);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = maxAniso;
+  const mesh = new THREE.Mesh(geo, billboardMaterial(tex));
+  mesh.frustumCulled = false;
+  scene.add(mesh);
+}
+function treeField(url, count, minH, maxH, aspect, minRoad, maxRad, pLo, pHi) {
+  const pos = [], uv = [], cen = [], siz = [], idx = [];
+  let v = 0;
+  for (let n = 0; n < count; n++) {
+    let x, z, tries = 0;
+    if (rand() < 0.62 && roadSamples.length) {
+      const lo = Math.floor((pLo === undefined ? 0 : pLo) * (roadSamples.length - 1));
+      const hi = Math.floor((pHi === undefined ? 1 : pHi) * (roadSamples.length - 1));
+      const s0 = roadSamples[lo + ((rand() * Math.max(1, hi - lo)) | 0)];
+      const a = rand() * 6.283, rad = minRoad + 2 + Math.pow(rand(), 1.7) * ((maxRad || 340) - minRoad);
+      x = s0.x + Math.cos(a) * rad; z = s0.z + Math.sin(a) * rad;
+      x = clamp(x, -SIZE * 0.47, SIZE * 0.47); z = clamp(z, -SIZE * 0.47, SIZE * 0.47);
+      if (roadDistance(x, z).d < Math.max(minRoad, 40)) { x += Math.max(minRoad, 40) * 1.4; }
+    } else {
+      do { x = (rand() - 0.5) * SIZE * 0.94; z = (rand() - 0.5) * SIZE * 0.94; tries++; }
+      while (roadDistance(x, z).d < minRoad && tries < 40);
+    }
+    if (regionAt(z)[0] > 0.30) continue;   // no acacias in the basalt country
+    if (z < 700 && z > 80) continue;        // nor on the canyon floor
+    const y = terrainH(x, z) - 0.15;
+    const h = minH + rand() * (maxH - minH);
+    const w = h * aspect * (0.85 + rand() * 0.3);
+    const quad = [[-0.5, 0], [0.5, 0], [0.5, 1], [-0.5, 1]];
+    const uvs = [[0, 0], [1, 0], [1, 1], [0, 1]];
+    for (let k = 0; k < 4; k++) {
+      pos.push(quad[k][0], quad[k][1], 0);
+      uv.push(uvs[k][0], uvs[k][1]);
+      cen.push(x, y, z);
+      siz.push(w, h);
+    }
+    idx.push(v, v + 1, v + 2, v, v + 2, v + 3);
+    v += 4;
+    shadowSpots.push([x, z, w * 0.95]);
+    (window.__vegSpots = window.__vegSpots || []).push([x, z, y, h]);
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  geo.setAttribute('aCenter', new THREE.Float32BufferAttribute(cen, 3));
+  geo.setAttribute('aSize', new THREE.Float32BufferAttribute(siz, 2));
+  geo.setIndex(idx);
+  const tex = new THREE.TextureLoader().load(url);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = maxAniso;
+  const mesh = new THREE.Mesh(geo, billboardMaterial(tex));
+  mesh.frustumCulled = false;
+  scene.add(mesh);
+  (window.__vegList = window.__vegList || []).push(mesh);
+  return mesh;
+}
+function treeClumps(url, clumps, perMin, perMax, minH, maxH, aspect, rMin, rMax, pLo, pHi) {
+  const pos = [], uv = [], cen = [], siz = [], idx = [];
+  let v = 0;
+  for (let c = 0; c < clumps; c++) {
+    const lo = Math.floor((pLo === undefined ? 0 : pLo) * (roadSamples.length - 1));
+    const hi = Math.floor((pHi === undefined ? 1 : pHi) * (roadSamples.length - 1));
+    const s0 = roadSamples[lo + ((rand() * Math.max(1, hi - lo)) | 0)];
+    const side = rand() < 0.5 ? 1 : -1;
+    const a0 = rand() * 6.283;
+    const rad = rMin + Math.pow(rand(), 0.8) * (rMax - rMin);
+    const ccx = s0.x + Math.cos(a0) * rad * side, ccz = s0.z + Math.sin(a0) * rad * side;
+    const dir = rand() * 6.283, len = 14 + rand() * 55;
+    const n = perMin + Math.round(rand() * (perMax - perMin));
+    for (let k = 0; k < n; k++) {
+      const t = rand();
+      const jitter = (rand() - 0.5) * 10;
+      const x = ccx + Math.cos(dir) * (t - 0.5) * len + Math.cos(dir + 1.57) * jitter;
+      const z = ccz + Math.sin(dir) * (t - 0.5) * len + Math.sin(dir + 1.57) * jitter;
+      if (Math.abs(x) > SIZE * 0.48 || Math.abs(z) > SIZE * 0.48) continue;
+      if (roadDistance(x, z).d < 40) continue;
+      if (regionAt(z)[0] > 0.30) continue;   // no acacias in the basalt country
+      if (z < 700 && z > 80) continue;        // nor on the canyon floor
+    if (z < 700 && z > 80) continue;        // nor on the canyon floor
+      const y = terrainH(x, z) - 0.15;
+      const h = minH + rand() * (maxH - minH);
+      const w = h * aspect * (0.85 + rand() * 0.3);
+      const quad = [[-0.5, 0], [0.5, 0], [0.5, 1], [-0.5, 1]];
+      const uvs = [[0, 0], [1, 0], [1, 1], [0, 1]];
+      for (let q2 = 0; q2 < 4; q2++) {
+        pos.push(quad[q2][0], quad[q2][1], 0);
+        uv.push(uvs[q2][0], uvs[q2][1]);
+        cen.push(x, y, z);
+        siz.push(w, h);
+      }
+      idx.push(v, v + 1, v + 2, v, v + 2, v + 3);
+      v += 4;
+      shadowSpots.push([x, z, w * 0.9]);
+      (window.__vegSpots = window.__vegSpots || []).push([x, z, y, h]);
+    }
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  geo.setAttribute('aCenter', new THREE.Float32BufferAttribute(cen, 3));
+  geo.setAttribute('aSize', new THREE.Float32BufferAttribute(siz, 2));
+  geo.setIndex(idx);
+  const tex = new THREE.TextureLoader().load(url);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = maxAniso;
+  const mesh = new THREE.Mesh(geo, billboardMaterial(tex));
+  mesh.frustumCulled = false;
+  scene.add(mesh);
+  (window.__vegList = window.__vegList || []).push(mesh);
+  return mesh;
+}
+// treeField('./veg_tree.png', 120, 6.0, 12.0, 2.7, 16);  // dropped: bad billboard key at close range     // broad balanites / large tree
+// veg_small stick belt dropped: read as yellow sticks at mid distance
+// treeField('./veg_tree.png', 110, 3.4, 6.2, 2.4, 18, 60);  // dropped: billboard key reads as a smear at close range     // near-field trees along the track
+// north (basalt country) stays sparse, sahel mid, green south thick
+treeField('./veg_acacia1.png', 330, 2.6, 6.2, 2.15, 20, 130, 0.00, 0.42);   // sparse north + sahel edge
+treeField('./veg_acacia1.png', 470, 2.6, 6.2, 2.15, 20, 150, 0.42, 1.00);   // sahel and south, near-mid
+treeField('./veg_acacia2.png', 240, 2.4, 6.6, 2.50, 45, 215, 0.00, 0.45);
+treeField('./veg_acacia2.png', 420, 2.4, 6.6, 2.50, 40, 235, 0.45, 1.00);
+treeField('./veg_acacia3.png', 220, 2.2, 5.4, 1.85, 60, 270, 0.00, 0.45);
+treeField('./veg_acacia3.png', 380, 2.2, 5.4, 1.85, 55, 290, 0.45, 1.00);
+// treelines: clumps and belts that break the horizon, denser to the south
+treeClumps('./veg_acacia3.png', 62, 5, 14, 2.4, 5.6, 1.95, 90, 430, 0.00, 0.40);
+treeClumps('./veg_acacia2.png', 84, 6, 18, 2.6, 6.4, 2.35, 70, 420, 0.40, 0.75);
+treeClumps('./veg_acacia1.png', 78, 8, 22, 2.8, 6.6, 2.25, 50, 380, 0.75, 1.00);
+
+// distant treeline: a ragged ring at 700-1600 m that breaks the horizon line
+// treeline ring disabled: read as dark smudges on the horizon
+
+// soft contact shadow under every tree so nothing floats
+{
+  const geo = new THREE.PlaneGeometry(1, 1);
+  geo.rotateX(-Math.PI / 2);
+  const mat = new THREE.MeshBasicMaterial({
+    map: shadowTex, transparent: true, depthWrite: false, fog: true, opacity: 0.9
+  });
+  const inst = new THREE.InstancedMesh(geo, mat, shadowSpots.length);
+  const m = new THREE.Matrix4(), q = new THREE.Quaternion(), sc = new THREE.Vector3(), p = new THREE.Vector3();
+  shadowSpots.forEach(([x, z, w], i) => {
+    p.set(x, terrainH(x, z) + 0.06, z);
+    q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), 0.4);
+    sc.set(w * 1.5, 1, w * 1.05);
+    m.compose(p, q, sc);
+    inst.setMatrixAt(i, m);
+  });
+  inst.renderOrder = 1;
+  scene.add(inst);
+}
+
+
+// ============================================================ towns
+const townTex = (() => {
+  const t = new THREE.TextureLoader().load('./dirt.jpg');
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = maxAniso;
+  t.repeat.set(3, 3);
+  return t;
+})();
+const mudMat = new THREE.MeshStandardMaterial({ map: townTex, color: 0xc9a985, roughness: 0.97 });
+const mudMat2 = new THREE.MeshStandardMaterial({ map: townTex, color: 0xab8b6b, roughness: 0.98 });
+const thatchMat = new THREE.MeshStandardMaterial({ color: 0x9b7c4c, roughness: 0.98, flatShading: true });
+const woodMat = new THREE.MeshStandardMaterial({ color: 0x6a533a, roughness: 0.95 });
+const clothMats = [0x1d4356, 0x6b6252, 0x6d2c1e, 0x2a422e, 0x7a5f2c, 0x4a3f57]
+  .map(c => new THREE.MeshStandardMaterial({ color: c, roughness: 0.93, side: THREE.DoubleSide }));
+const skinMat = new THREE.MeshStandardMaterial({ color: 0x5a3a26, roughness: 0.9 });
+const robeMats = [0xd8cdb8, 0x33506f, 0xa04a32, 0x6f7551, 0xc0a983]
+  .map(c => new THREE.MeshStandardMaterial({ color: c, roughness: 0.95 }));
+
+function box(w, h, d, mat, x, y, z, ry) {
+  const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+  m.position.set(x, y, z);
+  if (ry) m.rotation.y = ry;
+  m.castShadow = true; m.receiveShadow = true;
+  return m;
+}
+
+// one compound: mud-brick rooms round a walled yard, flat roof, gate gap
+function compound(g, x, z, rot, S) {
+  const y0 = terrainH(x, z);
+  const c = new THREE.Group();
+  c.position.set(x, y0, z);
+  c.rotation.y = rot;
+  const hs = 0.80 + rand() * 0.55;
+  const W = 9 * S, D = 8 * S, H = 2.9 * S * hs, T = 0.42;
+  // yard walls, front wall split to leave a gate
+  c.add(box(W, H, T, mudMat, 0, H / 2, -D / 2));
+  c.add(box(T, H, D, mudMat, -W / 2, H / 2, 0));
+  c.add(box(T, H, D, mudMat, W / 2, H / 2, 0));
+  c.add(box(W * 0.34, H, T, mudMat, -W * 0.33, H / 2, D / 2));
+  c.add(box(W * 0.34, H, T, mudMat, W * 0.33, H / 2, D / 2));
+  // parapet posts along the front wall
+  for (let k = -2; k <= 2; k++) {
+    if (Math.abs(k) < 1) continue;
+    c.add(box(0.34, 0.42, 0.34, mudMat2, k * W * 0.16, H + 0.21, D / 2));
+  }
+  // gate posts
+  c.add(box(0.5, H * 1.08, 0.5, mudMat2, -W * 0.17, H * 0.54, D / 2));
+  c.add(box(0.5, H * 1.08, 0.5, mudMat2, W * 0.17, H * 0.54, D / 2));
+  // rooms along the back and one side, flat mud roof with a parapet
+  const rh = 3.1 * S * (0.92 + rand() * 0.5);
+  c.add(box(W * 0.78, rh, D * 0.34, mudMat2, 0, rh / 2, -D * 0.30));
+  c.add(box(W * 0.30, rh * 0.94, D * 0.30, mudMat, -W * 0.32, rh * 0.47, D * 0.05));
+  // second storey on some compounds: breaks the flat roofline
+  if (rand() < 0.45) {
+    const w2 = W * (0.30 + rand() * 0.22), d2 = D * (0.26 + rand() * 0.18);
+    c.add(box(w2, rh * 0.82, d2, mudMat, W * (rand() - 0.5) * 0.30, rh + rh * 0.41, -D * 0.30));
+    c.add(box(w2 * 1.06, 0.16, d2 * 1.06, mudMat2, W * (rand() - 0.5) * 0.30, rh + rh * 0.82 + 0.08, -D * 0.30));
+  }
+  // roof slab lip
+  c.add(box(W * 0.80, 0.18, D * 0.36, mudMat, 0, rh + 0.09, -D * 0.30));
+  // door recess
+  c.add(box(0.95, 1.95 * S, 0.1, new THREE.MeshStandardMaterial({ color: 0x241a12, roughness: 1 }), -W * 0.12, 0.98 * S, -D * 0.30 + D * 0.17));
+  // a couple of clay pots in the yard
+  for (let k = 0; k < 3; k++) {
+    const pot = new THREE.Mesh(new THREE.SphereGeometry(0.34 * S, 8, 6), mudMat2);
+    pot.position.set((rand() - 0.5) * W * 0.5, 0.30 * S, (rand() - 0.3) * D * 0.4);
+    pot.castShadow = true;
+    c.add(pot);
+  }
+  g.add(c);
+  return c;
+}
+
+// round thatched hut
+function hut(g, x, z, S) {
+  const y0 = terrainH(x, z);
+  const h = new THREE.Group();
+  h.position.set(x, y0, z);
+  const r = 1.9 * S, wallH = 1.9 * S;
+  const wall = new THREE.Mesh(new THREE.CylinderGeometry(r, r * 1.04, wallH, 12), mudMat2);
+  wall.position.y = wallH / 2; wall.castShadow = true; wall.receiveShadow = true;
+  h.add(wall);
+  const roof = new THREE.Mesh(new THREE.ConeGeometry(r * 1.22, 1.9 * S, 12), thatchMat);
+  roof.position.y = wallH + 0.95 * S; roof.castShadow = true;
+  h.add(roof);
+  g.add(h);
+}
+
+// market stall: four posts, a cloth awning, a table and goods
+function stall(g, x, z, rot, S) {
+  const y0 = terrainH(x, z);
+  const s = new THREE.Group();
+  s.position.set(x, y0, z);
+  s.rotation.y = rot;
+  const w = 2.6 * S, d = 1.9 * S, ph = 2.25 * S;
+  const px = [-w / 2, w / 2], pz = [-d / 2, d / 2];
+  for (const a of px) for (const b of pz) {
+    const post = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.07, ph, 6), woodMat);
+    post.position.set(a, ph / 2, b); post.castShadow = true;
+    s.add(post);
+  }
+  const cloth = new THREE.Mesh(new THREE.BoxGeometry(w * 1.16, 0.05, d * 1.3), clothMats[(rand() * clothMats.length) | 0]);
+  cloth.position.set(0, ph + 0.10, 0);
+  cloth.rotation.x = 0.13;
+  cloth.castShadow = true;
+  s.add(cloth);
+  // table with goods
+  s.add(box(w * 0.82, 0.10, d * 0.62, woodMat, 0, 0.86 * S, 0));
+  for (let k = 0; k < 4; k++) {
+    const gd = new THREE.Mesh(new THREE.SphereGeometry(0.16 * S, 6, 5), clothMats[(rand() * clothMats.length) | 0]);
+    gd.position.set((rand() - 0.5) * w * 0.6, 0.96 * S, (rand() - 0.5) * d * 0.4);
+    gd.scale.y = 0.7; gd.castShadow = true;
+    s.add(gd);
+  }
+  // sacks on the ground
+  for (let k = 0; k < 2; k++) {
+    const sack = new THREE.Mesh(new THREE.CylinderGeometry(0.30 * S, 0.34 * S, 0.62 * S, 8), woodMat);
+    sack.position.set(w * 0.5 + 0.4, 0.31 * S, (rand() - 0.5) * d);
+    sack.castShadow = true;
+    s.add(sack);
+  }
+  g.add(s);
+}
+
+// petrol station: pad, four columns, canopy, a pump and a kiosk
+function petrolStation(g, x, z, rot) {
+  const y0 = terrainH(x, z);
+  const p = new THREE.Group();
+  p.position.set(x, y0, z);
+  p.rotation.y = rot;
+  const pad = box(16, 0.18, 11, new THREE.MeshStandardMaterial({ color: 0x6f6a62, roughness: 0.95 }), 0, 0.09, 0);
+  p.add(pad);
+  const colH = 4.4;
+  for (const a of [-5.2, 5.2]) for (const b of [-3.4, 3.4]) {
+    p.add(box(0.36, colH, 0.36, new THREE.MeshStandardMaterial({ color: 0x7d786d, roughness: 0.95 }), a, colH / 2, b));
+  }
+  const canopy = box(12.4, 0.5, 8.4, new THREE.MeshStandardMaterial({ color: 0x8d887c, roughness: 0.95 }), 0, colH + 0.25, 0);
+  p.add(canopy);
+  const stripe = box(12.4, 0.22, 0.5, new THREE.MeshStandardMaterial({ color: 0x1f5c8a, roughness: 0.8 }), 0, colH + 0.55, 4.1);
+  p.add(stripe);
+  // pump island and pump
+  p.add(box(0.9, 0.28, 2.4, new THREE.MeshStandardMaterial({ color: 0x8a857a, roughness: 0.9 }), -2.4, 0.14, 0));
+  p.add(box(0.62, 1.55, 0.52, new THREE.MeshStandardMaterial({ color: 0x8a857a, roughness: 0.6, metalness: 0.2 }), -2.4, 1.05, 0));
+  p.add(box(0.30, 0.42, 0.06, new THREE.MeshStandardMaterial({ color: 0x22262a, roughness: 0.5 }), -2.4, 1.35, 0.27));
+  // kiosk
+  p.add(box(4.2, 3.0, 3.4, mudMat2, 4.4, 1.5, -2.2));
+  p.add(box(4.5, 0.2, 3.7, new THREE.MeshStandardMaterial({ color: 0x8d8880, roughness: 0.95 }), 4.4, 3.1, -2.2));
+  p.add(box(1.0, 2.0, 0.1, new THREE.MeshStandardMaterial({ color: 0x241a12, roughness: 1 }), 4.4, 1.0, -0.45));
+  g.add(p);
+}
+
+// a person: robe, head, shoulders, at a small scale that reads at driving distance
+function person(g, x, z, scl) {
+  if (roadDistance(x, z).d < 7.5) return null;
+  const y0 = terrainH(x, z);
+  const grp = new THREE.Group();
+  grp.position.set(x, y0, z);
+  grp.rotation.y = rand() * 6.283;
+  const S = scl || 1;
+  const robe = new THREE.Mesh(new THREE.CylinderGeometry(0.20 * S, 0.30 * S, 1.12 * S, 7), robeMats[(rand() * robeMats.length) | 0]);
+  robe.position.y = 0.56 * S; robe.castShadow = true;
+  grp.add(robe);
+  const head = new THREE.Mesh(new THREE.SphereGeometry(0.115 * S, 7, 6), skinMat);
+  head.position.y = 1.24 * S; head.castShadow = true;
+  grp.add(head);
+  const sh = new THREE.Mesh(new THREE.BoxGeometry(0.40 * S, 0.14 * S, 0.20 * S), robeMats[(rand() * robeMats.length) | 0]);
+  sh.position.y = 1.05 * S;
+  grp.add(sh);
+  g.add(grp);
+}
+
+// small Friday mosque: mud prayer hall, domed niche, square minaret
+function mosque(g, x, z, rot, S) {
+  const y0 = terrainH(x, z);
+  const m = new THREE.Group();
+  m.position.set(x, y0, z);
+  m.rotation.y = rot;
+  const W = 7.4 * S, D = 6.2 * S, H = 3.4 * S;
+  m.add(box(W, H, D, mudMat, 0, H / 2, 0));
+  m.add(box(W * 1.04, 0.16, D * 1.04, mudMat2, 0, H + 0.08, 0));
+  // entry porch facing the road
+  m.add(box(2.0 * S, H * 0.78, 0.9 * S, mudMat2, 0, H * 0.39, D / 2 + 0.4 * S));
+  m.add(box(2.4 * S, 0.14, 1.5 * S, mudMat2, 0, H * 0.78 + 0.07, D / 2 + 0.5 * S));
+  // small green dome on the porch
+  const dome = new THREE.Mesh(new THREE.SphereGeometry(0.72 * S, 12, 8, 0, 6.283, 0, Math.PI / 2),
+    new THREE.MeshStandardMaterial({ color: 0x4c6f5a, roughness: 0.7 }));
+  dome.position.set(0, H * 0.78 + 0.10, D / 2 + 0.5 * S);
+  dome.castShadow = true;
+  m.add(dome);
+  // minaret
+  const mh = 8.6 * S;
+  m.add(box(1.5 * S, mh, 1.5 * S, mudMat2, -W * 0.44, mh / 2, -D * 0.34));
+  m.add(box(1.85 * S, 0.18, 1.85 * S, mudMat, -W * 0.44, mh + 0.09, -D * 0.34));
+  const cap = new THREE.Mesh(new THREE.ConeGeometry(1.0 * S, 1.5 * S, 4), mudMat2);
+  cap.position.set(-W * 0.44, mh + 0.9 * S, -D * 0.34);
+  cap.rotation.y = Math.PI / 4;
+  cap.castShadow = true;
+  m.add(cap);
+  // windows as dark recesses
+  const dark = new THREE.MeshStandardMaterial({ color: 0x241a12, roughness: 1 });
+  for (let k = -1; k <= 1; k++) m.add(box(0.7 * S, 1.0 * S, 0.08, dark, k * W * 0.26, H * 0.62, D / 2 + 0.02));
+  m.add(box(0.5 * S, 1.1 * S, 0.08, dark, -W * 0.44, mh - 1.1 * S, -D * 0.34 + 0.78 * S));
+  g.add(m);
+  return m;
+}
+
+// a road-side shop: one room open to the street, awning, goods out front
+function shop(g, x, z, rot, S) {
+  const y0 = terrainH(x, z);
+  const sh = new THREE.Group();
+  sh.position.set(x, y0, z);
+  sh.rotation.y = rot;
+  const W = 5.2 * S, D = 4.0 * S, H = 2.9 * S;
+  sh.add(box(W, H, D, mudMat2, 0, H / 2, 0));
+  sh.add(box(W * 1.05, 0.16, D * 1.05, mudMat, 0, H + 0.08, 0));
+  const dark = new THREE.MeshStandardMaterial({ color: 0x1e150f, roughness: 1 });
+  sh.add(box(W * 0.62, H * 0.72, 0.10, dark, 0, H * 0.40, D / 2 + 0.03));
+  // awning over the opening
+  const aw = new THREE.Mesh(new THREE.PlaneGeometry(W * 0.86, 1.9 * S), clothMats[(rand() * clothMats.length) | 0]);
+  aw.position.set(0, H * 0.80, D / 2 + 0.95 * S);
+  aw.rotation.x = -Math.PI / 2 + 0.22;
+  aw.castShadow = true;
+  sh.add(aw);
+  for (const sx of [-W * 0.40, W * 0.40]) {
+    const post = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.06, H * 0.80, 6), woodMat);
+    post.position.set(sx, H * 0.40, D / 2 + 1.8 * S);
+    sh.add(post);
+  }
+  g.add(sh);
+  return sh;
+}
+
+// one free-standing mud-brick building: foundation, parapet, door, windows, optional roof room
+function block(g, x, z, rot, S, facing) {
+  const y0 = terrainH(x, z);
+  const b = new THREE.Group();
+  b.position.set(x, y0, z);
+  b.rotation.y = rot;
+  const W = (5.6 + rand() * 3.6) * S, D = (5.0 + rand() * 3.0) * S, H = (2.5 + rand() * 1.8) * S;
+  const dark = new THREE.MeshStandardMaterial({ color: 0x1d150f, roughness: 1 });
+  let roadSide = facing || 0;
+  b.add(box(W + 0.5, 0.70, D + 0.5, mudMat2, 0, -0.14, 0));
+  b.add(box(W, H, D, mudMat, 0, H / 2, 0));
+  b.add(box(W + 0.24, 0.20, D + 0.24, mudMat2, 0, H + 0.10, 0));
+  // openings: a door on the road-facing wall of every building, windows on every wall,
+  // a different arrangement on each. rand() is restored afterwards so the town layout is unchanged.
+  {
+    const __s0 = seed;
+    // a framed opening: a mud-brick surround standing proud of the wall, a dark recess inside it
+    const cut = (ax, sg, u, y, w, h, leaf) => {
+      if (ax === 'x') {
+        const xf = sg * (W / 2);
+        b.add(box(0.12, h + 0.20, w + 0.22, mudMat2, xf + sg * 0.06, y, u));
+        b.add(box(0.07, h, w, dark, xf + sg * 0.135, y, u));
+        if (leaf) b.add(box(0.07, h - 0.14, w - 0.14, woodMat, xf + sg * 0.150, y - 0.02, u));
+      } else {
+        const zf = sg * (D / 2);
+        b.add(box(w + 0.22, h + 0.20, 0.12, mudMat2, u, y, zf + sg * 0.06));
+        b.add(box(w, h, 0.07, dark, u, y, zf + sg * 0.135));
+        if (leaf) b.add(box(w - 0.14, h - 0.14, 0.07, woodMat, u, y - 0.02, zf + sg * 0.150));
+      }
+    };
+    // the road runs along local Z, so the walls that face the street are the local X faces
+    if (!roadSide) roadSide = rand() < 0.5 ? 1 : -1;
+    const fs = roadSide;
+    const doorH = Math.min(2.25 * S, H * 0.78);
+    const doorW = 1.25 + rand() * 0.35;
+    const doorU = (rand() - 0.5) * D * 0.40;
+    cut('x', fs, doorU, doorH / 2, doorW, doorH, true);
+    const win = (ax, sg, span, hasAvoid, avoid) => {
+      const n = 1 + (rand() < 0.55 ? 1 : 0);
+      for (let i = 0; i < n; i++) {
+        const ww = 0.72 + rand() * 0.34, wh = ww * (0.95 + rand() * 0.30);
+        let uu = (rand() - 0.5) * span * 0.56 + (i - (n - 1) / 2) * span * 0.28;
+        if (hasAvoid && Math.abs(uu - avoid) < doorW / 2 + ww / 2 + 0.18) {
+          uu = avoid + (uu >= avoid ? 1 : -1) * (doorW / 2 + ww / 2 + 0.30);
+        }
+        if (Math.abs(uu) > span / 2 - ww / 2 - 0.20) continue;
+        cut(ax, sg, uu, H * (0.46 + rand() * 0.24), ww, wh);
+      }
+    };
+    win('x', fs, D, true, doorU);
+    win('x', -fs, D, false, 0);
+    win('z', 1, W, false, 0);
+    win('z', -1, W, false, 0);
+    if (rand() < 0.7) {
+      const ww = 0.72 + rand() * 0.32;
+      const uu = doorU + (doorU >= 0 ? -1 : 1) * (doorW / 2 + ww / 2 + 0.36);
+      if (Math.abs(uu) < D / 2 - ww / 2 - 0.20) cut('x', fs, uu, H * (0.50 + rand() * 0.16), ww, ww * (0.95 + rand() * 0.3));
+    }
+    seed = __s0;
+  }
+  // parapet posts along the roof edge
+  for (let k = -1; k <= 1; k++) b.add(box(0.30, 0.34, 0.30, mudMat2, k * W * 0.30, H + 0.37, D / 2 - 0.10));
+  // a roof room on some, which breaks the skyline
+  if (rand() < 0.45) {
+    const w2 = W * (0.34 + rand() * 0.22), d2 = D * (0.32 + rand() * 0.20), h2 = H * (0.42 + rand() * 0.30);
+    b.add(box(w2, h2, d2, mudMat, (rand() - 0.5) * (W - w2) * 0.7, H + h2 / 2, (rand() - 0.5) * (D - d2) * 0.5));
+    b.add(box(w2 + 0.16, 0.14, d2 + 0.16, mudMat2, (rand() - 0.5) * (W - w2) * 0.7, H + h2 + 0.07, (rand() - 0.5) * (D - d2) * 0.5));
+  }
+  // a low courtyard wall on one side, standing clear of the house
+  if (rand() < 0.5) {
+    const side = (rand() < 0.5 ? -1 : 1) * -roadSide;
+    const wl = W * (0.9 + rand() * 0.5), wh = (1.5 + rand() * 0.5) * S;
+    b.add(box(0.34, wh, D * 1.5, mudMat2, side * (W / 2 + 2.4 * S), wh / 2, 0));
+    b.add(box(wl * 0.42, wh, 0.34, mudMat2, side * (W / 2 + 1.2 * S), wh / 2, D * 0.75));
+  }
+  g.add(b);
+  return b;
+}
+
+// square mud minaret, the landmark the skyline needs
+function minaret(g, x, z, rot, S) {
+  const y0 = terrainH(x, z);
+  const m = new THREE.Group();
+  m.position.set(x, y0, z);
+  m.rotation.y = rot;
+  const h = (8.5 + rand() * 2.5) * S;
+  m.add(box(2.3 * S, 0.7, 2.3 * S, mudMat2, 0, -0.10, 0));
+  m.add(box(1.55 * S, h, 1.55 * S, mudMat, 0, h / 2, 0));
+  m.add(box(1.95 * S, 0.20, 1.95 * S, mudMat2, 0, h * 0.62, 0));
+  m.add(box(1.85 * S, 0.20, 1.85 * S, mudMat2, 0, h + 0.10, 0));
+  const cap = new THREE.Mesh(new THREE.ConeGeometry(1.05 * S, 1.6 * S, 4), mudMat2);
+  cap.position.y = h + 0.9 * S; cap.rotation.y = Math.PI / 4; cap.castShadow = true;
+  m.add(cap);
+  const dark = new THREE.MeshStandardMaterial({ color: 0x1d150f, roughness: 1 });
+  m.add(box(0.42 * S, 0.8 * S, 0.10, dark, 0, h * 0.80, 0.80 * S));
+  g.add(m);
+  return m;
+}
+
+function buildTown(frac, size) {
+  const i = Math.max(4, Math.min(roadSamples.length - 5, Math.floor(roadSamples.length * frac)));
+  const a = roadSamples[i], b = roadSamples[i + 2];
+  const hd = Math.atan2(b.x - a.x, b.z - a.z);
+  const rx = Math.cos(hd), rz = -Math.sin(hd);   // right of travel
+  const S = size || 1;
+  const g = new THREE.Group();
+  const at = (along, side) => [a.x + Math.sin(hd) * along + rx * side, a.z + Math.cos(hd) * along + rz * side];
+  // separate buildings on both sides of the road, each standing clear of its neighbour
+  for (let k = 0; k < 12; k++) {
+    const along = -92 + k * 16.5 + (rand() - 0.5) * 4;
+    const side = (k % 2 === 0 ? 1 : -1) * (15 + rand() * 21);
+    const [x, z] = at(along, side);
+    block(g, x, z, hd + (rand() - 0.5) * 0.22, S * (0.85 + rand() * 0.35), -Math.sign(side));
+  }
+  // the mosque: one hall set back, and the minaret beside it
+  {
+    const [x, z] = at(14, 34);
+    block(g, x, z, hd - 0.18, S * 1.15);
+    const [mx, mz] = at(14, 24);
+    minaret(g, mx, mz, hd - 0.18, S * 1.1);
+  }
+  // a few round huts further back
+  for (let k = 0; k < 7; k++) {
+    const along = -70 + rand() * 140;
+    const side = (rand() < 0.5 ? 1 : -1) * (36 + rand() * 26);
+    const [x, z] = at(along, side);
+    hut(g, x, z, S * (0.85 + rand() * 0.3));
+  }
+  // market strip along one shoulder
+  for (let k = 0; k < 6; k++) {
+    const along = -34 + k * 11.5 + (rand() - 0.5) * 2.4;
+    const [x, z] = at(along, 9.5 + rand() * 1.6);
+    stall(g, x, z, hd + (rand() - 0.5) * 0.35, S);
+  }
+  // shops facing the street on the far shoulder
+  for (let k = 0; k < 4; k++) {
+    const along = -44 + k * 22 + (rand() - 0.5) * 5;
+    const [x, z] = at(along, -(11 + rand() * 3));
+    shop(g, x, z, hd + Math.PI + (rand() - 0.5) * 0.2, S * (0.9 + rand() * 0.25));
+  }
+  // petrol station on the other shoulder
+  {
+    const [x, z] = at(46, -22);
+    petrolStation(g, x, z, hd + Math.PI / 2);
+  }
+  // people: at the stalls, at the pump, walking the shoulder
+  for (let k = 0; k < 26; k++) {
+    const along = -56 + rand() * 120;
+    const side = (rand() - 0.5) * 30;
+    const [x, z] = at(along, side);
+    person(g, x, z, 0.95 + rand() * 0.16);
+  }
+  scene.add(g);
+  window.__towns = (window.__towns || []).concat([[Math.round(a.x), Math.round(a.z)]]);
+  scene.add(g);
+  return g;
+}
+buildTown(0.865, 1.30);
+buildTown(0.62, 1.30);
+for (const tf of [0.030, 0.160, 0.355, 0.720, 0.985]) buildTown(tf, 1.05);
 
 // ============================================================ dust
 const dust = (() => {
-  const MAX = 500;
+  const MAX = 900;
   const pos = new Float32Array(MAX * 3), life = new Float32Array(MAX).fill(1), size = new Float32Array(MAX);
   const vel = new Float32Array(MAX * 3);
   for (let i = 0; i < MAX; i++) pos[i * 3 + 1] = -999;
@@ -624,23 +2378,26 @@ const dust = (() => {
   geo.setAttribute('aLife', new THREE.BufferAttribute(life, 1));
   geo.setAttribute('aSize', new THREE.BufferAttribute(size, 1));
   const mat = new THREE.ShaderMaterial({
-    transparent: true, depthWrite: false,
-    uniforms: { uColor: { value: new THREE.Color(0xd0b48c) } },
+    transparent: true, depthWrite: false, blending: THREE.NormalBlending,
+    uniforms: { uColor: { value: new THREE.Color(0xc0a077) }, uPale: { value: new THREE.Color(0xd9c2a0) } },
     vertexShader: `
       attribute float aLife; attribute float aSize; varying float vLife;
       void main(){
         vLife = aLife;
         vec4 mv = modelViewMatrix * vec4(position, 1.0);
-        gl_PointSize = aSize * (320.0 / max(-mv.z, 1.0)) * (0.55 + aLife * 1.1);
+        gl_PointSize = aSize * (430.0 / max(-mv.z, 1.0)) * (0.70 + aLife * 1.55);
         gl_Position = projectionMatrix * mv;
       }`,
     fragmentShader: `
-      varying float vLife; uniform vec3 uColor;
+      varying float vLife; uniform vec3 uColor; uniform vec3 uPale;
       void main(){
-        vec2 d = gl_PointCoord - vec2(0.5);
-        float a = smoothstep(0.5, 0.05, length(d)) * (1.0 - vLife) * 0.22;
-        if (a < 0.004) discard;
-        gl_FragColor = vec4(uColor, a);
+        float r = length(gl_PointCoord - vec2(0.5));
+        float a = smoothstep(0.5, 0.08, r);
+        float fade = smoothstep(0.0, 0.09, vLife) * (1.0 - smoothstep(0.28, 1.0, vLife));
+        vec3 col = mix(uColor, uPale, smoothstep(0.0, 0.75, vLife));
+        float al = a * fade * 0.24;
+        if (al < 0.003) discard;
+        gl_FragColor = vec4(col, al);
       }`
   });
   const points = new THREE.Points(geo, mat);
@@ -648,21 +2405,21 @@ const dust = (() => {
   scene.add(points);
   let cursor = 0;
   return {
-    spawn(x, y, z, spd) {
+    spawn(x, y, z, spd, fx, fz) {
       const i = cursor = (cursor + 1) % MAX;
       pos[i * 3] = x + (Math.random() - 0.5) * 0.8;
       pos[i * 3 + 1] = y + Math.random() * 0.3;
       pos[i * 3 + 2] = z + (Math.random() - 0.5) * 0.8;
-      vel[i * 3] = (Math.random() - 0.5) * 1.8;
-      vel[i * 3 + 1] = 0.6 + Math.random() * 1.0;
-      vel[i * 3 + 2] = (Math.random() - 0.5) * 1.8 - spd * 0.1;
+      vel[i * 3] = (Math.random() - 0.5) * 2.4 + (fx || 0) * spd * 0.30;
+      vel[i * 3 + 1] = 0.45 + Math.random() * 0.7;
+      vel[i * 3 + 2] = (Math.random() - 0.5) * 2.4 + (fz || 0) * spd * 0.30;
       life[i] = 0;
-      size[i] = 26 + Math.random() * 46;
+      size[i] = 0.9 + Math.random() * 1.7;
     },
     update(dt, wind) {
       for (let i = 0; i < MAX; i++) {
         if (life[i] >= 1) continue;
-        life[i] = Math.min(1, life[i] + dt * 0.5);
+        life[i] = Math.min(1, life[i] + dt * 0.22);
         pos[i * 3] += vel[i * 3] * dt + wind.x * dt;
         pos[i * 3 + 1] += vel[i * 3 + 1] * dt;
         pos[i * 3 + 2] += vel[i * 3 + 2] * dt + wind.z * dt;
@@ -678,15 +2435,95 @@ const dust = (() => {
   };
 })();
 
-// ============================================================ post chain
-composer = new EffectComposer(renderer);
-composer.addPass(new RenderPass(scene, camera));
-gradePass = new ShaderPass(GradeShader);
-composer.addPass(gradePass);
-composer.setSize(innerWidth, innerHeight);
-
 // ============================================================ controls
 const keys = { gas: false, brake: false, left: false, right: false };
+const __q = new URLSearchParams(location.search);
+if (__q.has('auto')) { keys.gas = true; window.__auto = true; }
+if (__q.has('autopilot')) { window.__ap = true; }
+if (__q.has('whatis')) {
+  setTimeout(() => {
+    const rc2 = new THREE.Raycaster();
+    const res = [];
+    let probes = [[0.02, 0.30], [0.10, 0.25], [0.18, 0.22], [0.05, 0.40]];
+    const wa = __q.get('whatisat');
+    if (wa) { const n = wa.split(',').map(Number); probes = []; for (let i = 0; i + 1 < n.length; i += 2) probes.push([n[i], n[i+1]]); }
+    for (const ndc of probes) {
+      rc2.setFromCamera(new THREE.Vector2(ndc[0], ndc[1]), camera);
+      const hits = rc2.intersectObjects(scene.children, true).slice(0, 2);
+      res.push(ndc.join(',') + ' => ' + hits.map(h => (h.object.geometry ? h.object.geometry.type : '?') + '@' + Math.round(h.distance) + 'm/' + Math.round(h.point.x) + ',' + Math.round(h.point.z) + '/y' + Math.round(h.point.y)).join(' | '));
+    }
+    const h2 = document.getElementById('hint');
+    if (h2) h2.textContent = 'WHAT cam' + Math.round(camera.position.x) + ',' + Math.round(camera.position.z) + ' hd' + Math.round(state.heading*57) + ' ' + res.join('  ##  ');
+  }, 8000);
+}
+if (__q.has('graph')) {
+  setTimeout(() => {
+    const rows = [];
+    const b = new THREE.Box3(), c = new THREE.Vector3(), sz = new THREE.Vector3();
+    scene.traverse(o => {
+      if (!o.isMesh || !o.geometry) return;
+      b.setFromObject(o); if (!isFinite(b.min.x)) return;
+      b.getSize(sz); b.getCenter(c);
+      const rr = Math.max(sz.x, sz.y, sz.z) * 0.5;
+      if (rr < 90) return;
+      rows.push({ rr, t: (o.name || o.geometry.type) + '/' + (o.material ? o.material.type : '?') + ' r' + Math.round(rr) + ' y' + Math.round(sz.y) + '@' + Math.round(c.x) + ',' + Math.round(c.y) + ',' + Math.round(c.z) + (o.visible ? '' : ' HID') });
+    });
+    const h4 = document.getElementById('hint');
+    rows.sort((x, y) => y.rr - x.rr);
+    if (h4) h4.textContent = 'GRAPH ' + rows.slice(0, 14).map(r => r.t).join(' ## ');
+  }, 7000);
+}
+if (__q.has('scene')) {
+  setTimeout(() => {
+    const rows = [];
+    const b = new THREE.Box3(), c = new THREE.Vector3(), sz = new THREE.Vector3();
+    scene.children.forEach((o, i) => {
+      if (!o.geometry) return;
+      b.setFromObject(o);
+      if (!isFinite(b.min.x)) return;
+      b.getSize(sz); b.getCenter(c);
+      rows.push({ i, n: (o.name || o.geometry.type) + '/' + (o.material ? o.material.type : '?'), w: Math.round(sz.x), h: Math.round(sz.y), x: Math.round(c.x), y: Math.round(c.y), z: Math.round(c.z) });
+    });
+    rows.sort((a, b2) => (b2.w * b2.h) - (a.w * a.h));
+    const h3 = document.getElementById('hint');
+    if (h3) h3.textContent = 'SCENE ' + rows.slice(0, 10).map(r => r.i + ':' + r.n + ' ' + r.w + 'x' + r.h + '@' + r.x + ',' + r.y + ',' + r.z).join(' ## ');
+  }, 7000);
+}
+if (__q.has('quads')) {
+  setTimeout(() => {
+    const out = [], v = new THREE.Vector3();
+    const cam = camera;
+    (window.__vegSpots || []).forEach(sp => {
+      v.set(sp[0], sp[2] + sp[3] * 0.5, sp[1]);
+      const d = v.distanceTo(cam.position);
+      if (d > 160) return;
+      v.project(cam);
+      if (v.z > 1 || v.z < -1) return;
+      if (v.x > -0.55 || Math.abs(v.y) > 0.95) return;
+      out.push(['VEG', Math.round(v.x * 100) / 100, Math.round(v.y * 100) / 100, Math.round(d), Math.round(sp[0]), Math.round(sp[1]), Math.round(sp[3] * 10) / 10]);
+    });
+    scene.traverse(o => {
+      if (!o.isMesh) return;
+      const g2 = o.geometry, m2 = o.material;
+      const isQuad = g2 && (g2.type === 'PlaneGeometry' || (m2 && m2.side === THREE.DoubleSide));
+      if (!isQuad) return;
+      o.getWorldPosition(v);
+      const d = v.distanceTo(cam.position);
+      if (d > 90) return;
+      v.project(cam);
+      if (v.z > 1 || v.z < -1) return;
+      if (v.x > -0.55 || Math.abs(v.y) > 0.95) return;
+      out.push([g2.type + '/' + (m2.type || '').slice(4, 12), Math.round(v.x * 100) / 100, Math.round(v.y * 100) / 100, Math.round(d), Math.round(o.position.x), Math.round(o.position.z)]);
+    });
+    out.sort((a, b) => a[3] - b[3]);
+    const h = document.getElementById('hint');
+    if (h) h.textContent = 'Q' + out.length + ' ' + JSON.stringify(out.slice(0, 10));
+  }, 2500);
+}
+if (__q.has('refuel')) { setTimeout(() => { if (game.inTown && game.money >= 4000 && game.fuel < 99.4) { game.money -= 4000; game.fuel = 100; persist(); toast('عبيت التنك — 4000 قروش', 2.4); } }, 9000); }
+if (__q.has('ls')) { const __lsMs = parseInt(__q.get('ls'), 10) || 20000; setTimeout(() => { window.__hintLock = true; const h5 = document.getElementById('hint'); if (h5) { h5.classList.remove('gone'); h5.style.opacity = '1'; h5.textContent = 'money=' + game.money + ' fuel=' + game.fuel.toFixed(2) + ' idx=' + game.idx + ' eng=' + game.eng + ' tyre=' + game.tyre + ' paint=' + game.paint + ' cloth=' + game.cloth + ' veh=' + game.veh + ' job=' + (game.job ? game.job.cargo + '>' + TOWNS[game.job.to].n : 'none') + ' dist=' + Math.round(window.__dist || 0) + 'm spd=' + state.speed.toFixed(1) + ' jleft=' + Math.round(game.job ? Math.hypot(townPos(TOWNS[game.job.to].f).x - state.x, townPos(TOWNS[game.job.to].f).z - state.z) : -1); } }, __lsMs); }
+if (__q.get('simstep')) { window.__simN = parseInt(__q.get('simstep'), 10) || 60; }
+if (__q.get('fast')) window.__fast = parseFloat(__q.get('fast'));
 addEventListener('keydown', e => {
   const k = e.key.toLowerCase();
   if (k === 'arrowup' || k === 'w') keys.gas = true;
@@ -718,37 +2555,407 @@ const state = { x: 0, z: 0, heading: 0, speed: 0, steer: 0, pitch: 0, roll: 0, w
   state.x = a.x; state.z = a.z;
   state.heading = Math.atan2(b.x - a.x, b.z - a.z);
 }
-truck.position.set(state.x, groundH(state.x, state.z), state.z);
+truck.position.set(state.x, terrainH(state.x, state.z), state.z);
 truck.rotation.y = state.heading;
 
 const clock = new THREE.Clock();
 const camPos = new THREE.Vector3(), camLook = new THREE.Vector3();
 {
   const f = new THREE.Vector3(Math.sin(state.heading), 0, Math.cos(state.heading));
-  camPos.set(state.x - f.x * 9, terrainH(state.x, state.z) + 4.0, state.z - f.z * 9);
-  camLook.copy(truck.position).add(new THREE.Vector3(0, 1.2, 0));
+  camPos.set(state.x + f.x * 6.9 + 1.0, terrainH(state.x, state.z) + 1.80, state.z + f.z * 6.9);
+  camLook.copy(truck.position).add(new THREE.Vector3(0, 1.30, 0));
   camera.position.copy(camPos);
   camera.lookAt(camLook);
+  if (window.__dbg) {
+    const v = truck.position.clone(); v.y += 1.0; v.project(camera);
+    window.__dbg.textContent += '\nndc ' + v.x.toFixed(2) + ' ' + v.y.toFixed(2) + ' ' + v.z.toFixed(3) + ' hdg ' + state.heading.toFixed(2);
+  }
 }
 const hint = document.getElementById('hint');
 const kmhEl = document.getElementById('kmh');
 let hintTimer = 0;
 
-function frame() {
-  const dt = Math.min(0.05, clock.getDelta());
+// ============================================================ jobs, قروش, fuel
+const TOWNS = [
+  { n: 'أوزو', f: 0.030 },
+  { n: 'فاية', f: 0.160 },
+  { n: 'فدا', f: 0.355 },
+  { n: 'أبشي', f: 0.620 },
+  { n: 'أتي', f: 0.720 },
+  { n: 'مندو', f: 0.865 },
+  { n: 'انجامينا', f: 0.985 }
+];
+function townPos(f) {
+  const i = Math.max(0, Math.min(roadSamples.length - 1, Math.round(f * (roadSamples.length - 1))));
+  return roadSamples[i];
+}
+const CARGOS = [
+  ['تمر من فدا', 1.0], ['أكياس دخن', 1.0], ['بصل و طماطم', 0.95], ['دجاج حي', 1.12],
+  ['براميل بترول', 1.28], ['أسمنت', 1.15], ['أدوية للصيدلية', 1.32], ['قطع غيار', 1.08]
+];
+const SAVE_KEY = 'tchadi_v1';
+function loadSave() {
+  try { const s = JSON.parse(localStorage.getItem(SAVE_KEY) || '{}'); return (s && typeof s === 'object') ? s : {}; } catch (e) { return {}; }
+}
+const _saved = loadSave();
+const game = {
+  money: _saved.money == null ? 12000 : Number(_saved.money),
+  fuel: _saved.fuel == null ? 100 : Number(_saved.fuel),
+  up: Number(_saved.up) || 0,
+  idx: Math.min(TOWNS.length - 1, Number(_saved.idx) || 0),
+  eng: Math.min(3, Number(_saved.eng) || 0),
+  tyre: Math.min(3, Number(_saved.tyre) || 0),
+  paint: Number(_saved.paint) || 0,
+  cloth: Number(_saved.cloth) || 0,
+  veh: Number(_saved.veh) || 0,
+  vehOwned: Number(_saved.vehOwned) || 0,
+  job: (_saved.job && typeof _saved.job === 'object' && _saved.job.to != null) ? _saved.job : null,
+  offers: null, inTown: false, late: false, tick: 0
+};
+function persist() {
+  try {
+    localStorage.setItem(SAVE_KEY, JSON.stringify({
+      money: game.money, fuel: game.fuel, up: game.up, idx: game.idx,
+      eng: game.eng, tyre: game.tyre, paint: game.paint, cloth: game.cloth, veh: game.veh, vehOwned: game.vehOwned,
+      job: game.job
+    }));
+  } catch (e) {}
+}
+function newJob() {
+  const from = game.idx, to = Math.min(TOWNS.length - 1, from + 1);
+  const a = townPos(TOWNS[from].f), b = townPos(TOWNS[to].f);
+  const d = Math.hypot(b.x - a.x, b.z - a.z);
+  const c = CARGOS[(Math.random() * CARGOS.length) | 0];
+  game.job = {
+    cargo: c[0], from, to,
+    payout: Math.round((d * 0.9 + 6000) * c[1] * (1 + 0.25 * game.up) / 500) * 500,
+    total: d,
+    left: Math.max(75, d / 11 + 45)
+  };
+  game.late = false;
+  persist();
+}
+window.__game = game;
+if (__q.get('fuel')) game.fuel = parseFloat(__q.get('fuel'));
+
+const elMoney = document.getElementById('money');
+const elCargo = document.getElementById('cargo');
+const elDest = document.getElementById('dest');
+const elClock = document.getElementById('jclock');
+const elDist = document.getElementById('jdist');
+const elFuel = document.getElementById('fuelbar');
+const elShop = document.getElementById('shop');
+const elToast = document.getElementById('toast');
+const elBuyFuel = document.getElementById('buyFuel');
+const elBuyUp = document.getElementById('buyUp');
+const elOpenBoard = document.getElementById('openBoard');
+const elOpenGarage = document.getElementById('openGarage');
+let toastUntil = 0;
+function toast(msg, secs) {
+  if (!elToast) return;
+  elToast.textContent = msg;
+  elToast.classList.add('on');
+  toastUntil = performance.now() + (secs || 2.8) * 1000;
+}
+function money2(n) { return String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, ','); }
+
+function updateGame(dt) {
+  if (window.__ap) {
+    let bi = 0, bd = 1e18;
+    for (let i = 0; i < roadSamples.length; i++) {
+      const sm = roadSamples[i], dx2 = sm.x - state.x, dz2 = sm.z - state.z, d2 = dx2 * dx2 + dz2 * dz2;
+      if (d2 < bd) { bd = d2; bi = i; }
+    }
+    const tg = roadSamples[Math.min(roadSamples.length - 1, bi + 5)];
+    let err = Math.atan2(tg.x - state.x, tg.z - state.z) - state.heading;
+    while (err > Math.PI) err -= Math.PI * 2;
+    while (err < -Math.PI) err += Math.PI * 2;
+    keys.left = err > 0.03; keys.right = err < -0.03;
+    keys.gas = state.speed < (window.__apCap || 26); keys.brake = false;
+  }
+  if (window.__boardOpen || window.__garageOpen) { keys.gas = false; keys.brake = false; }
+  const j = game.job;
+  const to = j ? townPos(TOWNS[j.to].f) : null;
+  const dTo = to ? Math.hypot(to.x - state.x, to.z - state.z) : 0;
+
+  // fuel: the real drain is distance-based in step(); this is only the idle trickle
+  const burn = 0.004 * dt;
+  game.fuel = Math.max(0, game.fuel - burn);
+  if (game.fuel <= 0) {
+    if (keys.gas) { keys.gas = false; if (!game._dry) { game._dry = 1; toast('البنزين خلص — لازم تعبي', 3.4); } }
+    state.speed *= (1 - Math.min(0.9, dt * 1.2));
+  } else game._dry = 0;
+
+  // clock
+  if (j) {
+    j.left -= dt;
+    if (j.left <= 0 && !game.late) { game.late = true; j.payout = Math.round(j.payout * 0.55 / 500) * 500; toast('تأخرت — الأجرة نقصت', 3.0); }
+  }
+
+  // arrival
+  if (j && dTo < ARRIVE_R) {
+    game.money += j.payout;
+    toast('وصلت ' + TOWNS[j.to].n + ' — ' + money2(j.payout) + ' قروش', 3.6);
+    game.idx = j.to;
+    game.job = null;
+    game.late = false;
+    game.offers = makeOffers(game.idx);
+    persist();
+    setTimeout(() => { if (!game.job && !window.__noBoard) openBoard(); }, 1500);
+  }
+
+  // town services
+  let nearTown = false;
+  for (let i = 0; i < TOWNS.length; i++) {
+    const p = townPos(TOWNS[i].f);
+    if (Math.hypot(p.x - state.x, p.z - state.z) < 130) { nearTown = true; break; }
+  }
+  game.inTown = nearTown;
+  if (elShop) {
+    elShop.classList.toggle('on', nearTown);
+    if (elBuyFuel) elBuyFuel.disabled = !(nearTown && game.money >= 4000 && game.fuel < 99.4);
+    if (elBuyUp) elBuyUp.disabled = !(nearTown && game.money >= 15000 && game.up < 3);
+    if (elOpenBoard) elOpenBoard.disabled = !nearTown;
+    if (elOpenGarage) elOpenGarage.disabled = !nearTown;
+  }
+
+  // HUD
+  if ((game.tick = (game.tick + 1) % 5) === 0 || game.tick === 1) {
+    if (elMoney) elMoney.textContent = money2(game.money);
+    if (elCargo) elCargo.textContent = j ? j.cargo : '—';
+    if (elDest) elDest.textContent = j ? TOWNS[j.to].n : 'اختار من اللوحة';
+    if (elClock) {
+      if (j) {
+        const t = Math.max(0, j.left), mm = Math.floor(t / 60), ss = Math.floor(t % 60);
+        elClock.textContent = mm + ':' + (ss < 10 ? '0' : '') + ss;
+      } else elClock.textContent = '—';
+      elClock.className = game.late ? 'late' : '';
+    }
+    if (elDist) elDist.textContent = j ? (dTo / 1000).toFixed(1) + ' كم' : '—';
+    if (elFuel) elFuel.style.width = game.fuel.toFixed(1) + '%';
+    { const ep = document.getElementById('fuelpct'); if (ep) { ep.textContent = Math.round(game.fuel) + '%'; ep.style.color = game.fuel < 18 ? '#e2705a' : ''; } }
+    if (elFuel) elFuel.style.background = game.fuel < 18 ? '#e2705a' : '';
+  }
+  if (toastUntil && performance.now() > toastUntil && elToast && !window.__holdToast) { elToast.classList.remove('on'); toastUntil = 0; }
+}
+
+const _q2 = new URLSearchParams(location.search);
+const ARRIVE_R = parseFloat(_q2.get('arr')) || 150;
+{
+  const gf = parseFloat(_q2.get('goto'));
+  if (!isNaN(gf)) {
+    const p = townPos(gf);
+    state.x = p.x; state.z = p.z;
+    const i2 = Math.min(roadSamples.length - 1, Math.round(gf * (roadSamples.length - 1)) + 6);
+    const q = roadSamples[i2];
+    state.heading = Math.atan2(q.x - p.x, q.z - p.z);
+    truck.position.set(state.x, terrainH(state.x, state.z), state.z);
+    truck.rotation.y = state.heading;
+    let best = 0, bd = 1e18;
+    for (let i3 = 0; i3 < TOWNS.length; i3++) { const dd = Math.abs(TOWNS[i3].f - gf); if (dd < bd) { bd = dd; best = i3; } }
+    game.idx = Math.min(best, TOWNS.length - 2);
+    newJob();
+    { const h = document.getElementById('hint'); if (h) h.textContent = 'TW ' + JSON.stringify(window.__towns) + ' TR ' + Math.round(state.x) + ',' + Math.round(state.z) + ' TGT ' + Math.round(townPos(TOWNS[game.job.to].f).x) + ',' + Math.round(townPos(TOWNS[game.job.to].f).z); }
+    if (typeof camPos !== 'undefined' && camPos) {
+      const f2 = new THREE.Vector3(Math.sin(state.heading), 0, Math.cos(state.heading));
+      camPos.set(state.x + f2.x * 6.9, terrainH(state.x, state.z) + 1.8, state.z + f2.z * 6.9);
+    }
+  }
+}
+
+if (elBuyFuel) elBuyFuel.addEventListener('click', () => {
+  if (game.inTown && game.money >= 4000 && game.fuel < 99.4) {
+    game.money -= 4000; game.fuel = 100; persist();
+    toast('عبيت التنك — 4000 قروش', 2.4);
+  }
+});
+if (elBuyUp) elBuyUp.addEventListener('click', () => {
+  if (game.inTown && game.money >= 15000 && game.up < 3) {
+    game.money -= 15000; game.up += 1; persist();
+    toast('صندوق أكبر — الأجرة زادت', 2.6);
+  }
+});
+
+
+// ============================================================ job board, garage, save
+const elBoard = document.getElementById('board');
+const elOffers = document.getElementById('boffers');
+const elBtown = document.getElementById('btown');
+const elGarage = document.getElementById('garage');
+const elGmoney = document.getElementById('gmoney');
+const PAINTS = [0xf3f0e8, 0xc3c8cb, 0x8d979c, 0x3f5a72, 0x7b3a2c, 0x4d5a3a];
+const CLOTHES = [0xd9d2c4, 0x33506f, 0xa04a32, 0x6f7551, 0xc0a983];
+const ENG_COST = 9000, TYRE_COST = 6000, PAINT_COST = 2000, CLOTH_COST = 1200, VEH_COST = 40000;
+
+function fmtT(s) { const t = Math.max(0, s), mm = Math.floor(t / 60), ss = Math.floor(t % 60); return mm + ':' + (ss < 10 ? '0' : '') + ss; }
+function shuffle(a) { for (let i = a.length - 1; i > 0; i--) { const j = (Math.random() * (i + 1)) | 0; const t = a[i]; a[i] = a[j]; a[j] = t; } return a; }
+function vehPay() { return game.veh === 1 ? 1.25 : 1; }
+
+function makeOffers(from) {
+  const pool = shuffle(TOWNS.map((t, i) => i).filter(i => i !== from)).slice(0, 3);
+  return pool.map(to => {
+    const a = townPos(TOWNS[from].f), b = townPos(TOWNS[to].f);
+    const d = Math.hypot(b.x - a.x, b.z - a.z);
+    const c = CARGOS[(Math.random() * CARGOS.length) | 0];
+    const pay = Math.round((3200 + d * 3.0) * c[1] * (1 + 0.25 * game.up) * (1 + 0.08 * game.eng) * vehPay() / 500) * 500;
+    return { cargo: c[0], from, to, dist: d, payout: pay, limit: Math.max(55, d / 17 + 28) };
+  });
+}
+
+function renderBoard() {
+  if (!elOffers) return;
+  if (elBtown) elBtown.textContent = 'أنت في ' + TOWNS[game.idx].n;
+  elOffers.innerHTML = '';
+  (game.offers || []).forEach((o, i) => {
+    const d = document.createElement('div');
+    d.className = 'offer';
+    d.innerHTML =
+      '<div class="ot">' + o.cargo + '</div>' +
+      '<div class="orow"><span>من</span><b>' + TOWNS[o.from].n + '</b></div>' +
+      '<div class="orow"><span>يوصل</span><b>' + TOWNS[o.to].n + '</b></div>' +
+      '<div class="orow"><span>المسافة</span><b>' + (o.dist / 1000).toFixed(1) + ' كم</b></div>' +
+      '<div class="orow"><span>الوقت</span><b>' + fmtT(o.limit) + '</b></div>' +
+      '<div class="opay">' + money2(o.payout) + ' قروش</div>';
+    d.addEventListener('click', () => acceptOffer(i));
+    elOffers.appendChild(d);
+  });
+}
+function openBoard() {
+  if (!game.offers || !game.offers.length) game.offers = makeOffers(game.idx);
+  renderBoard();
+  if (elBoard) elBoard.classList.add('on');
+  window.__boardOpen = true;
+}
+function closeBoard() { if (elBoard) elBoard.classList.remove('on'); window.__boardOpen = false; }
+function acceptOffer(i) {
+  const o = (game.offers || [])[i];
+  if (!o) return;
+  game.job = { cargo: o.cargo, from: o.from, to: o.to, payout: o.payout, total: o.dist, left: o.limit };
+  game.late = false;
+  game.offers = null;
+  closeBoard();
+  persist();
+  toast('حملت ' + o.cargo + ' — ' + TOWNS[o.to].n, 2.8);
+}
+
+function gbtn(label, on, dis, fn, cls) {
+  const b = document.createElement('button');
+  b.className = 'gbtn' + (on ? ' on' : '') + (cls ? ' ' + cls : '');
+  b.textContent = label;
+  b.disabled = !!dis;
+  b.addEventListener('click', fn);
+  return b;
+}
+function renderGarage() {
+  if (elGmoney) elGmoney.textContent = money2(game.money) + ' قروش';
+  const e = document.getElementById('gEng');
+  if (e) {
+    e.innerHTML = '';
+    for (let l = 1; l <= 3; l++) {
+      e.appendChild(gbtn('مستوى ' + l + ' · ' + money2(ENG_COST), game.eng === l,
+        game.eng !== l - 1 || game.money < ENG_COST,
+        () => buyLevel('eng', l, ENG_COST, 'المحرك')));
+    }
+  }
+  const t = document.getElementById('gTyre');
+  if (t) {
+    t.innerHTML = '';
+    for (let l = 1; l <= 3; l++) {
+      t.appendChild(gbtn('مستوى ' + l + ' · ' + money2(TYRE_COST), game.tyre === l,
+        game.tyre !== l - 1 || game.money < TYRE_COST,
+        () => buyLevel('tyre', l, TYRE_COST, 'الطارات')));
+    }
+  }
+  const pl = document.getElementById('gPaint');
+  if (pl) {
+    pl.innerHTML = '';
+    PAINTS.forEach((c, i) => {
+      const b = document.createElement('button');
+      b.className = 'sw' + (game.paint === i ? ' on' : '');
+      b.style.background = '#' + c.toString(16).padStart(6, '0');
+      b.addEventListener('click', () => setPaint(i));
+      pl.appendChild(b);
+    });
+  }
+  const cl = document.getElementById('gCloth');
+  if (cl) {
+    cl.innerHTML = '';
+    CLOTHES.forEach((c, i) => {
+      const b = document.createElement('button');
+      b.className = 'sw' + (game.cloth === i ? ' on' : '');
+      b.style.background = '#' + c.toString(16).padStart(6, '0');
+      b.addEventListener('click', () => setCloth(i));
+      cl.appendChild(b);
+    });
+  }
+  const v = document.getElementById('gVeh');
+  if (v) {
+    v.innerHTML = '';
+    if (!game.vehOwned) {
+      v.appendChild(gbtn('شاحنة بصندوق · ' + money2(VEH_COST), false, game.money < VEH_COST, buyVehicle));
+    } else {
+      v.appendChild(gbtn('هايلكس', game.veh === 0, false, () => setVeh(0)));
+      v.appendChild(gbtn('شاحنة بصندوق', game.veh === 1, false, () => setVeh(1)));
+    }
+  }
+}
+function openGarage() { renderGarage(); if (elGarage) elGarage.classList.add('on'); window.__garageOpen = true; }
+function closeGarage() { if (elGarage) elGarage.classList.remove('on'); window.__garageOpen = false; }
+
+function buyLevel(kind, lvl, cost, name) {
+  if (game[kind] !== lvl - 1 || game.money < cost) return;
+  game.money -= cost; game[kind] = lvl;
+  persist(); applyUpgrades(); renderGarage();
+  toast(name + ' — مستوى ' + lvl, 2.2);
+}
+function setPaint(i) {
+  if (game.paint === i) return;
+  if (game.money < PAINT_COST) return;
+  game.money -= PAINT_COST; game.paint = i;
+  persist(); applyUpgrades(); renderGarage();
+  toast('صبغت العربية', 1.8);
+}
+function setCloth(i) {
+  if (game.cloth === i) return;
+  if (game.money < CLOTH_COST) return;
+  game.money -= CLOTH_COST; game.cloth = i;
+  persist(); applyUpgrades(); renderGarage();
+  toast('بدلت لبس السواق', 1.8);
+}
+function buyVehicle() {
+  if (game.vehOwned || game.money < VEH_COST) return;
+  game.money -= VEH_COST; game.vehOwned = 1; game.veh = 1;
+  persist(); applyUpgrades(); renderGarage();
+  toast('شاحنة بصندوق — الحمل أكبر', 2.6);
+}
+function setVeh(v) { game.veh = v; persist(); applyUpgrades(); renderGarage(); }
+
+function applyUpgrades() {
+  const pc = PAINTS[game.paint % PAINTS.length];
+  (window.__paintMats || []).forEach(mm => { mm.color.setHex(pc); });
+  if (window.__shirtMat) window.__shirtMat.color.setHex(CLOTHES[game.cloth % CLOTHES.length]);
+  if (window.__vehBox) window.__vehBox.visible = game.veh === 1;
+}
+if (elOpenBoard) elOpenBoard.addEventListener('click', () => openBoard());
+if (elOpenGarage) elOpenGarage.addEventListener('click', () => openGarage());
+{ const bc = document.getElementById('bclose'); if (bc) bc.addEventListener('click', () => closeBoard()); }
+{ const gc = document.getElementById('gclose'); if (gc) gc.addEventListener('click', closeGarage); }
+
+function step(dt) {
   const t = clock.elapsedTime;
 
   const steerIn = (keys.left ? 1 : 0) - (keys.right ? 1 : 0);
-  const MAXSPD = 40;
-  if (keys.gas) state.speed += (7.2 * (1 - Math.min(1, state.speed / MAXSPD) * 0.85)) * dt;
+  const MAXSPD = 40 * (1 + 0.05 * game.eng) * (game.veh === 1 ? 0.92 : 1);
+  const ACC = 7.2 * (1 + 0.06 * game.eng) * (game.veh === 1 ? 0.88 : 1);
+  if (keys.gas) state.speed += (ACC * (1 - Math.min(1, state.speed / MAXSPD) * 0.85)) * dt;
   if (keys.brake) state.speed -= 14 * dt;
   if (!keys.gas && !keys.brake) state.speed -= state.speed * 0.6 * dt;
   state.speed -= state.speed * 0.05 * dt;
 
   const fwd = new THREE.Vector3(Math.sin(state.heading), 0, Math.cos(state.heading));
   const rightV = new THREE.Vector3(Math.cos(state.heading), 0, -Math.sin(state.heading));
-  const slope = (groundH(state.x + fwd.x * 6, state.z + fwd.z * 6) - groundH(state.x - fwd.x * 6, state.z - fwd.z * 6)) / 12;
-  state.speed -= slope * 9.8 * 0.4 * dt;
+  const slope = (terrainH(state.x + fwd.x * 6, state.z + fwd.z * 6) - terrainH(state.x - fwd.x * 6, state.z - fwd.z * 6)) / 12;
+  state.speed -= slope * 9.8 * 0.4 * (1 - 0.10 * game.tyre) * dt;
   state.speed = clamp(state.speed, -7, MAXSPD);
 
   state.steer += (steerIn - state.steer) * Math.min(1, dt * 7);
@@ -757,18 +2964,33 @@ function frame() {
 
   state.x += fwd.x * state.speed * dt;
   state.z += fwd.z * state.speed * dt;
+  // fuel drain by distance: a full tank is about 9 km, so roughly three jobs
+  {
+    const dm = Math.abs(state.speed) * dt;
+    window.__dist = (window.__dist || 0) + dm;
+    if (dm > 0 && game.fuel > 0) {
+      game.fuel = Math.max(0, game.fuel - dm * (100 / 9000) * (game.veh === 1 ? 1.15 : 1));
+    }
+  }
   const lim = HALF - 80;
   state.x = clamp(state.x, -lim, lim);
   state.z = clamp(state.z, -lim, lim);
+  updateGame(dt);
 
-  const gy = groundH(state.x, state.z);
+  let gy = terrainH(state.x, state.z);
+  if (!window.__simN) {
+    const rc = new THREE.Raycaster(new THREE.Vector3(state.x, gy + 30, state.z), new THREE.Vector3(0, -1, 0), 0, 60);
+    const inT = (o) => { let p = o; while (p) { if (p === truck) return true; p = p.parent; } return false; };
+    const hs = rc.intersectObjects(scene.children, true).filter(h => !inT(h.object));
+    if (hs.length) gy = Math.max(gy, hs[0].point.y);
+  }
   truck.position.set(state.x, gy, state.z);
   truck.rotation.y = state.heading;
 
-  const hF = groundH(state.x + fwd.x * 1.55, state.z + fwd.z * 1.55);
-  const hB = groundH(state.x - fwd.x * 1.60, state.z - fwd.z * 1.60);
-  const hR = groundH(state.x + rightV.x * 0.79, state.z + rightV.z * 0.79);
-  const hL = groundH(state.x - rightV.x * 0.79, state.z - rightV.z * 0.79);
+  const hF = terrainH(state.x + fwd.x * 1.55, state.z + fwd.z * 1.55);
+  const hB = terrainH(state.x - fwd.x * 1.60, state.z - fwd.z * 1.60);
+  const hR = terrainH(state.x + rightV.x * 0.79, state.z + rightV.z * 0.79);
+  const hL = terrainH(state.x - rightV.x * 0.79, state.z - rightV.z * 0.79);
   state.pitch += (Math.atan2(hF - hB, 3.15) - state.pitch) * Math.min(1, dt * 6);
   state.roll += (Math.atan2(hR - hL, 1.58) - state.roll) * Math.min(1, dt * 6);
   truckBody.rotation.set(-state.pitch, 0, state.roll);
@@ -777,31 +2999,92 @@ function frame() {
   state.wheelSpin += (state.speed / 0.385) * dt;
   for (const w of hilux.wheels) w.rotation.x = state.wheelSpin;
 
-  if (Math.abs(state.speed) > 2.5) {
-    const n = Math.min(4, Math.ceil(Math.abs(state.speed) / 10));
+  if ((window.__surfTick = (window.__surfTick || 0) + 1) % 6 === 0 || state.surf === undefined) {
+    let bi = 0, bd = 1e18;
+    for (let i = 0; i < roadSamples.length; i++) {
+      const s = roadSamples[i], dx = s.x - state.x, dz = s.z - state.z, d2 = dx * dx + dz * dz;
+      if (d2 < bd) { bd = d2; bi = i; }
+    }
+    state.surf = roadSamples[bi].surf || 0;
+  }
+  const dusty = state.surf === 0;
+  if (Math.abs(state.speed) > 1.2 && dusty) {
+    const n = Math.min(7, Math.ceil(Math.abs(state.speed) / 4.0));
     for (let i = 0; i < n; i++) {
-      const side = Math.random() > 0.5 ? 1 : -1;
-      dust.spawn(state.x - fwd.x * 1.7 + rightV.x * side * 0.8, gy + 0.12, state.z - fwd.z * 1.7 + rightV.z * side * 0.8, state.speed);
+      const side = i % 2 === 0 ? 1 : -1;
+      dust.spawn(state.x + fwd.x * 3.6 + rightV.x * side * 0.80, gy + 0.35,
+                 state.z + fwd.z * 3.6 + rightV.z * side * 0.80, state.speed, fwd.x, fwd.z);
+    }
+    if (Math.abs(state.speed) > 9 && Math.random() < 0.5) {
+      dust.spawn(state.x + fwd.x * 4.6 + (Math.random() - 0.5) * 2.2, gy + 0.55,
+                 state.z + fwd.z * 4.6 + (Math.random() - 0.5) * 2.2, state.speed, fwd.x, fwd.z);
     }
   }
   dust.update(dt, { x: 0.8, z: 0.3 });
 
-  const back = 9.4 + Math.abs(state.speed) * 0.06;
-  const height = 3.9 + Math.abs(state.speed) * 0.016;
+  const back = 8.4 + Math.abs(state.speed) * 0.05;
+  const height = 1.62 + Math.abs(state.speed) * 0.009;
+  const CY = parseFloat(__q.get('camyaw') || '0') * Math.PI / 180;
+  const cyw = Math.cos(CY), syw = Math.sin(CY);
+  const f2x = fwd.x * cyw - fwd.z * syw, f2z = fwd.x * syw + fwd.z * cyw;
   const desired = new THREE.Vector3(
-    state.x - fwd.x * back + rightV.x * state.steer * 0.5,
+    state.x + f2x * back + rightV.x * 1.5,
     gy + height,
-    state.z - fwd.z * back + rightV.z * state.steer * 0.5
+    state.z + f2z * back + rightV.z * 1.5
   );
-  desired.y = Math.max(desired.y, groundH(desired.x, desired.z) + 1.7);
+  desired.y = Math.max(desired.y, terrainH(desired.x, desired.z) + 1.7);
+  if (!window.__camInit) { window.__camInit = 1; camPos.copy(desired); camLook.set(state.x - fwd.x * 1.5, gy + 1.15, state.z - fwd.z * 1.5); }
   camPos.lerp(desired, Math.min(1, dt * 4.5));
-  camLook.lerp(new THREE.Vector3(state.x + fwd.x * 10, gy + 1.45 + Math.abs(state.speed) * 0.02, state.z + fwd.z * 10), Math.min(1, dt * 6));
+  camLook.lerp(new THREE.Vector3(state.x - f2x * 2.0, gy + 1.30 + Math.abs(state.speed) * 0.02, state.z - f2z * 2.0), Math.min(1, dt * 6));
   camera.position.copy(camPos);
   camera.lookAt(camLook);
-  camera.fov += ((56 + Math.min(10, Math.abs(state.speed) * 0.26)) - camera.fov) * Math.min(1, dt * 2);
+  if (!window.__fr || performance.now() - window.__fr > 1500) {
+    window.__fr = performance.now();
+    const fr = new THREE.Frustum().setFromProjectionMatrix(new THREE.Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
+    const wb = new THREE.Box3().setFromObject(truck);
+    console.log('FR', fr.intersectsBox(wb), 'cam', JSON.stringify(camera.position.toArray().map(v=>+v.toFixed(1))), 'look', JSON.stringify(camLook.toArray().map(v=>+v.toFixed(1))), 'box', JSON.stringify(wb.min.toArray().map(v=>+v.toFixed(1))), JSON.stringify(wb.max.toArray().map(v=>+v.toFixed(1))));
+  }
+  if (window.__dbg) {
+    const p = truck.position.clone(); p.y += 1.0; p.project(camera);
+    const dir = new THREE.Vector3(); camera.getWorldDirection(dir);
+    window.__dbg.textContent = 'cam ' + camera.position.toArray().map(v=>+v.toFixed(1)).join('/') +
+      '\ntruck ' + truck.position.toArray().map(v=>+v.toFixed(1)).join('/') +
+      '\nndc ' + p.x.toFixed(2) + ' ' + p.y.toFixed(2) + ' ' + p.z.toFixed(3) +
+      '\ndir ' + dir.toArray().map(v=>+v.toFixed(2)).join('/') +
+      '\nfwd ' + fwd.toArray().map(v=>+v.toFixed(2)).join('/') + ' hdg ' + state.heading.toFixed(2) +
+      '\nvis ' + truck.visible + ' fov ' + camera.fov.toFixed(0) +
+      '\ncalls ' + renderer.info.render.calls + ' tris ' + renderer.info.render.triangles +
+      '\nhits ' + (window.__hits || '') +
+      '\nwp ' + (() => { const v = new THREE.Vector3(); truck.getWorldPosition(v); return v.toArray().map(x=>+x.toFixed(1)).join('/'); })() +
+      ' par ' + (truck.parent ? truck.parent.type : 'null') + ' inScene ' + (scene.children.indexOf(truck) >= 0) +
+      '\nMW ' + (() => { const mm = window.__m; let q = null; if (mm) mm.traverse(o => { if (!q && o.isMesh) { const v = new THREE.Vector3(); o.getWorldPosition(v); q = v.toArray().map(x=>+x.toFixed(1)).join('/'); } }); return q || 'none'; })() + '\nF ' + (window.__first || '') + '\nmp ' + (window.__m && window.__m.parent === truck) + ' mvis ' + (window.__m ? window.__m.visible : '?') +
+      ' mch ' + (window.__m ? window.__m.children.length : -1);
+  if (!window.__hits || performance.now() - window.__hitT > 800) {
+    window.__hitT = performance.now();
+    const dir2 = new THREE.Vector3().subVectors(truck.position.clone().setY(truck.position.y + 1), camera.position).normalize();
+    const rc = new THREE.Raycaster(camera.position, dir2, 0.1, 200);
+    const hits = rc.intersectObjects(scene.children, true).slice(0, 4)
+      .map(h => ((h.object === ground ? 'GND' : h.object === farGround ? 'FAR' : (h.object.name || h.object.type)) + '/' + (h.object.material && h.object.material.type || '?') + '/' + (h.object.geometry ? h.object.geometry.attributes.position.count : 0) + '@' + h.distance.toFixed(1)));
+    window.__hits = hits.join(' | ');
+  }
+  }
+  camera.fov += ((61 + Math.min(9, Math.abs(state.speed) * 0.24)) - camera.fov) * Math.min(1, dt * 2);
   camera.updateProjectionMatrix();
 
-  sun.position.copy(truck.position).add(sunDir.clone().multiplyScalar(280));
+  {
+    const gdx = state.x - grassAnchorX, gdz = state.z - grassAnchorZ;
+    if (gdx * gdx + gdz * gdz > 64) { grassField.refill(state.x, state.z); grassAnchorX = state.x; grassAnchorZ = state.z; }
+  }
+  shadowCatcher.position.set(state.x, 0, state.z);
+  {
+    const cp = catcherGeo.attributes.position;
+    for (let ci = 0; ci < cp.count; ci++) {
+      const lx = cp.getX(ci), ly = cp.getY(ci);
+      cp.setZ(ci, terrainH(state.x + lx, state.z - ly) + 0.04);
+    }
+    cp.needsUpdate = true;
+  }
+  sun.position.copy(truck.position).add(sunDir.clone().multiplyScalar(170));
   sun.target.position.copy(truck.position);
   sun.target.updateMatrixWorld();
   sky.position.copy(camera.position);
@@ -809,19 +3092,76 @@ function frame() {
 
   kmhEl.textContent = Math.round(Math.abs(state.speed) * 3.6);
   hintTimer += dt;
-  if (hintTimer > 8) hint.classList.add('gone');
+  if (hintTimer > 8 && !window.__hintLock) hint.classList.add('gone');
 
   if (window.__applyCam) window.__applyCam();
-  if (gradePass) { gradePass.uniforms.uTime.value = t; }
-  if (composer) composer.render(); else renderer.render(scene, camera);
+}
+
+function frame() {
+  if (window.__stripMode) return;
+  clock.getDelta();
+  let dt;
+  if (window.__cine) { dt = window.__cineDt; }
+  else { dt = Math.min(0.05, clock.getDelta() || 0.016) * (window.__fast || 1); }
+  if (window.__cine) {
+    dt = window.__cineDt;
+    if (window.__roadFollow && roadSamples.length) {
+      const fx = Math.sin(state.heading), fz = Math.cos(state.heading);
+      let best = null, bd = 1e9;
+      for (let i = 0; i < roadSamples.length; i++) {
+        const s = roadSamples[i], dx = s.x - state.x, dz = s.z - state.z;
+        const d2 = dx * dx + dz * dz;
+        if (d2 > 2500 || d2 < 4) continue;
+        if (dx * fx + dz * fz < 0) continue;
+        if (d2 < bd) { bd = d2; best = s; }
+      }
+      if (best) {
+        const want = Math.atan2(best.x - state.x, best.z - state.z);
+        let e = want - state.heading;
+        e = Math.atan2(Math.sin(e), Math.cos(e));
+        keys.left = e > 0.02; keys.right = e < -0.02;
+      }
+    }
+  }
+  if (window.__simN) { for (let k = 0; k < window.__simN; k++) step(1 / 60); }
+  else step(dt);
+  renderer.render(scene, camera);
+  if (window.__recTrack && window.__recTrack.requestFrame) window.__recTrack.requestFrame();
+  if (window.__dump) {
+    const d = renderer.domElement.toDataURL('image/jpeg', 0.94);
+    fetch('/frame?i=' + window.__cineN, { method: 'POST', body: d });
+    document.title = 'DUMP ' + window.__cineN;
+  }
+  if (window.__cine) {
+    window.__cineN++;
+    if (window.__cineN >= window.__cineMax && window.__stopRec) { const f = window.__stopRec; window.__stopRec = null; f(); return; }
+  }
   requestAnimationFrame(frame);
+}
+
+function filmstrip(N) {
+  const W = renderer.domElement.width, H = renderer.domElement.height;
+  const cols = Math.ceil(Math.sqrt(N)), rows = Math.ceil(N / cols);
+  const tw = Math.floor(W / cols), th = Math.floor(H / rows);
+  renderer.setScissorTest(true);
+  camera.aspect = tw / th;
+  camera.updateProjectionMatrix();
+  const dt = 1 / 30;
+  for (let i = 0; i < N; i++) {
+    for (let k = 0; k < 8; k++) step(dt);
+    const cx = (i % cols) * tw, cy = H - th * (Math.floor(i / cols) + 1);
+    renderer.setViewport(cx, cy, tw, th);
+    renderer.setScissor(cx, cy, tw, th);
+    renderer.render(scene, camera);
+  }
+  renderer.setScissorTest(false);
+  window.__stripDone = true;
 }
 
 addEventListener('resize', () => {
   camera.aspect = innerWidth / innerHeight;
   camera.updateProjectionMatrix();
   renderer.setSize(innerWidth, innerHeight);
-  if (composer) composer.setSize(innerWidth, innerHeight);
 });
 
 // debug cameras
@@ -837,13 +3177,8 @@ addEventListener('resize', () => {
       if (cam === 'top') { camera.position.set(cx, gy + 400, cz + 0.01); camera.lookAt(cx, gy, cz); }
       if (cam === 'side') { camera.position.set(cx + 8.5, gy + 1.9, cz - 0.5); camera.lookAt(cx, gy + 1.15, cz); }
       if (cam === 'front') { camera.position.set(cx + 5.5, gy + 2.0, cz + 8); camera.lookAt(cx, gy + 1.0, cz); }
-      if (cam === 'chase') {
-        const d = parseFloat(q.get('d') || '3.6'), h = parseFloat(q.get('h') || '2.35');
-        camera.position.set(cx - Math.sin(state.heading) * d, gy + h, cz - Math.cos(state.heading) * d);
-        camera.lookAt(cx + Math.sin(state.heading) * 26, gy + 1.35, cz + Math.cos(state.heading) * 26);
-      }
       if (cam === 'rear34') { camera.position.set(cx + 4.6, gy + 2.1, cz - 7.2); camera.lookAt(cx, gy + 1.1, cz); }
-      camera.fov = parseFloat(q.get('fov') || '50'); camera.updateProjectionMatrix();
+      camera.fov = 50; camera.updateProjectionMatrix();
     };
     document.getElementById('hud').style.display = 'none';
     window.__applyCam();
@@ -852,5 +3187,62 @@ addEventListener('resize', () => {
 
 setProgress(1);
 document.getElementById('load').classList.add('gone');
+applyUpgrades();
+setTimeout(() => { if (!game.job && !window.__noBoard) openBoard(); }, 700);
+if (__q.has('holdtoast')) window.__holdToast = true;
+if (__q.has('noboard')) window.__noBoard = true;
+if (__q.has('garage')) setTimeout(() => openGarage(), 900);
+if (__q.has('set')) { game.money = 33333; game.eng = 2; game.tyre = 1; game.paint = 3; game.cloth = 1; game.vehOwned = 1; game.veh = 1; persist(); applyUpgrades(); }
+if (__q.has('veh')) { game.vehOwned = 1; game.veh = 1; setTimeout(() => applyUpgrades(), 1200); }
+if (__q.has('take')) {
+  game.offers = makeOffers(game.idx);
+  let __pick = game.offers.findIndex(o => o.to > game.idx);
+  if (__pick < 0) __pick = 0;
+  acceptOffer(__pick);
+}
+if (__q.get('apcap')) window.__apCap = parseFloat(__q.get('apcap'));
+if (__q.get('drive')) {
+  const __N = parseInt(__q.get('drive'), 10) || 600;
+  window.__simN = 1; window.__ap = true;
+  for (let i = 0; i < __N; i++) step(1 / 60);
+}
 requestAnimationFrame(frame);
 window.__ready = true;
+
+if (__q.has('noveg')) { (window.__vegList || []).forEach(m => { m.visible = false; }); }
+if (__q.has('tarmac')) { for (let i = 0; i < roadSamples.length; i++) roadSamples[i].surf = 1; }
+if (__q.has('frac')) {
+  const i = Math.max(2, Math.min(roadSamples.length - 3, Math.floor(roadSamples.length * parseFloat(__q.get('frac')))));
+  const a0 = roadSamples[i], b0 = roadSamples[i + 2];
+  state.x = a0.x; state.z = a0.z;
+  state.heading = Math.atan2(b0.x - a0.x, b0.z - a0.z);
+}
+if (__q.has('rec')) {
+  setTimeout(() => {
+    try {
+      const stream = renderer.domElement.captureStream(0);
+      window.__recTrack = stream.getVideoTracks()[0];
+      const rec = new MediaRecorder(stream, { mimeType: 'video/webm;codecs=vp9', videoBitsPerSecond: 7000000 });
+      const chunks = [];
+      rec.ondataavailable = (e) => { if (e.data && e.data.size) chunks.push(e.data); };
+      rec.onstop = async () => {
+        const blob = new Blob(chunks, { type: 'video/webm' });
+        try { await fetch('/save', { method: 'POST', body: blob }); document.title = 'REC DONE ' + blob.size; }
+        catch (err) { document.title = 'REC FAIL ' + err; }
+      };
+      rec.start(200);
+      keys.gas = true; state.speed = 15; window.__roadFollow = true;
+      if (__q.has('dump')) window.__dump = true;
+      if (__q.has('cine') || __q.has('dump')) {
+        window.__cine = true;
+        window.__cineDt = 1 / parseFloat(__q.get('fps') || '18');
+        window.__cineN = 0;
+        window.__cineMax = parseInt(__q.get('frames') || '72', 10);
+        window.__stopRec = () => { if (window.__dump) { window.__dump = false; document.title = 'DUMP DONE ' + window.__cineN; return; } window.__recTrack = null; rec.stop(); };
+      }
+      setTimeout(() => { if (window.__recTrack) { window.__recTrack = null; rec.stop(); } }, __q.has('cine') ? 240000 : 34000);
+    } catch (err) { document.title = 'REC ERR ' + err; }
+  }, 1500);
+}
+if (LITE) skyUniforms.uNoCloud.value = 1;
+if (__q.get('strip')) setTimeout(() => { window.__stripMode = true; filmstrip(parseInt(__q.get('strip'), 10)); }, 900);
