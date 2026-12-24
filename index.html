@@ -81,6 +81,11 @@
   #shop button:disabled{opacity:.42}
   .btn.gear{font-family:inherit;font-weight:800;color:var(--accent);background:var(--panel)}
   .btn.gear.rev{color:#e2705a;border-color:rgba(226,112,90,.55)}
+  #shiftWrap{display:none;flex-direction:column;gap:6px}
+  body.manual #shiftWrap{display:flex}
+  .btn.sh{width:52px;height:40px;border-radius:12px;font-size:14px}
+  #gearNum{position:absolute;right:16px;bottom:calc(env(safe-area-inset-bottom) + 96px);font-size:13px;font-weight:800;color:var(--accent);display:none}
+  body.manual #gearNum{display:block}
   #toast{position:absolute;left:0;right:0;top:38%;text-align:center;font-size:17px;font-weight:800;
     color:var(--accent);opacity:0;transition:opacity .5s;text-shadow:0 2px 18px rgba(0,0,0,.85)}
   #toast.on{opacity:1}
@@ -153,13 +158,19 @@
     <button id="buyFuel">عبّي بنزين · 4000</button>
     <button id="openBoard">لوحة الشغل</button>
     <button id="openGarage">الكراج</button>
+    <button id="openSettings">⚙</button>
   </div>
   <div id="toast"></div>
+  <div id="gearNum">1</div>
   <div class="hint" id="hint">السواقة بالأسهم أو باللمس — الطريق قدامك</div>
   <div class="touch right">
     <div class="btn wide" data-k="gas">بنزين</div>
     <div class="btn wide" data-k="brake">فرملة</div>
     <button id="gear" class="btn wide gear">D</button>
+    <div id="shiftWrap">
+      <button id="up" class="btn sh">▲</button>
+      <button id="dn" class="btn sh">▼</button>
+    </div>
   </div>
   <div class="touch left">
     <div class="btn" data-k="left">◀</div>
@@ -182,6 +193,17 @@
       <div class="glabel">لون العربية</div><div class="grow" id="gPaint"></div>
       <div class="glabel">لبس السواق</div><div class="grow" id="gCloth"></div>
       <div class="glabel">عربية ثانية</div><div class="grow" id="gVeh"></div>
+    </div>
+  </div>
+</div>
+<div id="settings" class="ovl">
+  <div class="sheet">
+    <div class="shead"><b>الإعدادات</b><button class="x" id="sclose">✕</button></div>
+    <div class="gsec">
+      <div class="glabel">القير</div>
+      <div class="grow" id="sBox"></div>
+      <div class="glabel">الفريمات</div>
+      <div class="grow" id="sFps"></div>
     </div>
   </div>
 </div>

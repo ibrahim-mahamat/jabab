@@ -2560,6 +2560,7 @@ document.querySelectorAll('.btn').forEach(el => {
 const state = { x: 0, z: 0, heading: 0, speed: 0, steer: 0, pitch: 0, roll: 0, wheelSpin: 0 };
 window.__state = state;
 state.gear = 1;   // 1 = D, -1 = R
+state.gn = 1;     // manual gear number 1..4
 {
   const a = roadSamples[6], b = roadSamples[26];
   state.x = a.x; state.z = a.z;
@@ -2620,14 +2621,15 @@ const game = {
   veh: Number(_saved.veh) || 0,
   vehOwned: Number(_saved.vehOwned) || 0,
   job: (_saved.job && typeof _saved.job === 'object' && _saved.job.to != null) ? _saved.job : null,
-  offers: null, inTown: false, late: false, tick: 0
+  offers: null, inTown: false, late: false, tick: 0,
+  box: (_saved.box === 'manual' ? 'manual' : 'auto'), fpsCap: (Number(_saved.fpsCap) === 45 ? 45 : 60)
 };
 function persist() {
   try {
     localStorage.setItem(SAVE_KEY, JSON.stringify({
       money: game.money, fuel: game.fuel, up: game.up, idx: game.idx,
       eng: game.eng, tyre: game.tyre, paint: game.paint, cloth: game.cloth, veh: game.veh, vehOwned: game.vehOwned,
-      job: game.job
+      job: game.job, box: game.box, fpsCap: game.fpsCap
     }));
   } catch (e) {}
 }
@@ -2954,6 +2956,35 @@ function setGear(g) {
   if (el) { el.textContent = g > 0 ? 'D' : 'R'; el.classList.toggle('rev', g < 0); }
 }
 { const gb = document.getElementById('gear'); if (gb) gb.addEventListener('click', () => setGear(state.gear > 0 ? -1 : 1)); }
+function applyBox() {
+  document.body.classList.toggle('manual', game.box === 'manual');
+  const el = document.getElementById('gearNum');
+  if (el) el.textContent = String(state.gn);
+  const w = document.getElementById('sBox');
+  if (w) {
+    w.innerHTML = '';
+    [['أوتوماتك', 'auto'], ['عادي', 'manual']].forEach(([label, val]) => {
+      w.appendChild(gbtn(label, game.box === val, false, () => { game.box = val; persist(); applyBox(); renderSettings(); }));
+    });
+  }
+}
+function renderSettings() {
+  const f = document.getElementById('sFps');
+  if (f) {
+    f.innerHTML = '';
+    [[45, 45], [60, 60]].forEach(([label, val]) => {
+      f.appendChild(gbtn(String(label), game.fpsCap === val, false, () => { game.fpsCap = val; persist(); renderSettings(); }));
+    });
+  }
+  applyBox();
+}
+function openSettings() { renderSettings(); const e = document.getElementById('settings'); if (e) e.classList.add('on'); window.__settingsOpen = true; }
+function closeSettings() { const e = document.getElementById('settings'); if (e) e.classList.remove('on'); window.__settingsOpen = false; }
+{ const b = document.getElementById('openSettings'); if (b) b.addEventListener('click', openSettings); }
+{ const b = document.getElementById('sclose'); if (b) b.addEventListener('click', closeSettings); }
+{ const u = document.getElementById('up'); if (u) u.addEventListener('click', () => { state.gn = Math.min(4, state.gn + 1); const el = document.getElementById('gearNum'); if (el) el.textContent = String(state.gn); }); }
+{ const d2 = document.getElementById('dn'); if (d2) d2.addEventListener('click', () => { state.gn = Math.max(1, state.gn - 1); const el = document.getElementById('gearNum'); if (el) el.textContent = String(state.gn); }); }
+applyBox();
 addEventListener('keydown', e => { if (e.key === 'r' || e.key === 'R') setGear(state.gear > 0 ? -1 : 1); });
 { const bc = document.getElementById('bclose'); if (bc) bc.addEventListener('click', () => closeBoard()); }
 { const gc = document.getElementById('gclose'); if (gc) gc.addEventListener('click', closeGarage); }
@@ -2964,10 +2995,15 @@ function step(dt) {
   const steerIn = (keys.left ? 1 : 0) - (keys.right ? 1 : 0);
   const MAXSPD = 56 * (1 + 0.05 * game.eng) * (game.veh === 1 ? 0.92 : 1);
   const ACC = 9.8 * (1 + 0.06 * game.eng) * (game.veh === 1 ? 0.88 : 1);
+  const GMAX = [0, 15, 27, 40, 56];
+  const manual = game.box === 'manual';
+  const capNow = manual ? Math.min(MAXSPD, (GMAX[state.gn] || 56) * (1 + 0.05 * game.eng)) : MAXSPD;
   if (keys.gas) {
-    if (state.gear > 0) state.speed += (ACC * (1 - Math.pow(Math.min(1, Math.max(0, state.speed) / MAXSPD), 1.45) * 0.90)) * dt;
-    else state.speed -= (ACC * 0.62 * (1 - Math.min(1, Math.max(0, -state.speed) / 9.0) * 0.85)) * dt;
+    if (state.gear > 0) {
+      if (state.speed < capNow) state.speed += (ACC * (1 - Math.pow(Math.min(1, Math.max(0, state.speed) / capNow), 1.45) * 0.90)) * dt;
+    } else state.speed -= (ACC * 0.62 * (1 - Math.min(1, Math.max(0, -state.speed) / 9.0) * 0.85)) * dt;
   }
+  if (manual && state.gear > 0 && state.speed > capNow) state.speed -= (state.speed - capNow) * 1.6 * dt;
   if (keys.brake) {
     if (state.speed > 0) state.speed = Math.max(0, state.speed - 15 * dt);
     else if (state.speed < 0) state.speed = Math.min(0, state.speed + 15 * dt);
@@ -3152,9 +3188,16 @@ function step(dt) {
   if (window.__applyCam) window.__applyCam();
 }
 
+let __lastDraw = 0;
 function frame() {
   if (window.__stripMode) return;
   clock.getDelta();
+  {
+    const iv = 1000 / (game.fpsCap === 45 ? 45 : 60);
+    const nowMs = performance.now();
+    if (!window.__cine && !window.__dump && nowMs - __lastDraw < iv * 0.92) { requestAnimationFrame(frame); return; }
+    __lastDraw = nowMs;
+  }
   let dt;
   if (window.__cine) { dt = window.__cineDt; }
   else { dt = Math.min(0.05, clock.getDelta() || 0.016) * (window.__fast || 1); }
