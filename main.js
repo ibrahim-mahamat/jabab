@@ -1990,8 +1990,19 @@ const townTex = (() => {
   t.repeat.set(3, 3);
   return t;
 })();
-const mudMat = new THREE.MeshStandardMaterial({ map: townTex, color: 0xc9a985, roughness: 0.97 });
-const mudMat2 = new THREE.MeshStandardMaterial({ map: townTex, color: 0xab8b6b, roughness: 0.98 });
+const wallNor = (() => {
+  const t = new THREE.TextureLoader().load('./mat/rock_nor_gl_1k.jpg');
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.repeat.set(2, 2);
+  t.anisotropy = maxAniso;
+  return t;
+})();
+const mudMat = new THREE.MeshStandardMaterial({ map: townTex, normalMap: wallNor, normalScale: new THREE.Vector2(0.5, 0.5), color: 0xc9a985, roughness: 0.97 });
+const mudMat2 = new THREE.MeshStandardMaterial({ map: townTex, normalMap: wallNor, normalScale: new THREE.Vector2(0.7, 0.7), color: 0xab8b6b, roughness: 0.98 });
+// walls vary building to building, but only a handful of shared materials so the merge stays cheap
+const wallMats = [0xc9a985, 0xd6c1a0, 0xb2906c, 0x9c7f62, 0xcbb18d, 0xa8845f].map(c =>
+  new THREE.MeshStandardMaterial({ map: townTex, normalMap: wallNor, normalScale: new THREE.Vector2(0.55, 0.55), color: c, roughness: 0.97 }));
+const openMat = new THREE.MeshStandardMaterial({ color: 0x1d150f, roughness: 1 });
 const thatchMat = new THREE.MeshStandardMaterial({ color: 0x9b7c4c, roughness: 0.98, flatShading: true });
 const woodMat = new THREE.MeshStandardMaterial({ color: 0x6a533a, roughness: 0.95 });
 const clothMats = [0x1d4356, 0x6b6252, 0x6d2c1e, 0x2a422e, 0x7a5f2c, 0x4a3f57]
@@ -2221,10 +2232,11 @@ function block(g, x, z, rot, S, facing) {
   b.position.set(x, y0, z);
   b.rotation.y = rot;
   const W = (5.6 + rand() * 3.6) * S, D = (5.0 + rand() * 3.0) * S, H = (2.5 + rand() * 1.8) * S;
-  const dark = new THREE.MeshStandardMaterial({ color: 0x1d150f, roughness: 1 });
+  const dark = openMat;
+  const wall = wallMats[Math.abs(Math.round(x * 7 + z * 13)) % wallMats.length];
   let roadSide = facing || 0;
   b.add(box(W + 0.5, 0.70, D + 0.5, mudMat2, 0, -0.14, 0));
-  b.add(box(W, H, D, mudMat, 0, H / 2, 0));
+  b.add(box(W, H, D, wall, 0, H / 2, 0));
   b.add(box(W + 0.24, 0.20, D + 0.24, mudMat2, 0, H + 0.10, 0));
   // openings: a door on the road-facing wall of every building, windows on every wall,
   // a different arrangement on each. rand() is restored afterwards so the town layout is unchanged.
