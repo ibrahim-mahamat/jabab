@@ -1,0 +1,85 @@
+// one road, north to south, sampled once. everything else (the corridor, the town, the
+// props, the camera) reads from these samples, so there is exactly one definition of where
+// the road is.
+import { baseHeight, HALF } from './ground.js';
+import { clamp } from './noise.js';
+
+const STEP = 8;                       // metres between samples
+const Z0 = HALF - 40, Z1 = -HALF + 40;
+const N = Math.floor((Z0 - Z1) / STEP);
+
+export const ROAD_HALF = 2.95;        // tarmac half width, 5.9 m surface
+
+function centreX(z) {
+  return 260 * Math.sin(z * 0.0011) + 90 * Math.sin(z * 0.0037 + 1.2);
+}
+
+export const roadPoints = (() => {
+  const pts = [];
+  for (let i = 0; i <= N; i++) {
+    const z = Z0 - i * STEP;
+    pts.push({ x: centreX(z), z, y: 0, t: i / N });
+  }
+  // elevation from the bare ground, then smoothed so the road is a road and not a profile
+  // of every dune it crosses
+  const raw = pts.map(p => baseHeight(p.x, p.z));
+  const K = 26;
+  for (let i = 0; i < pts.length; i++) {
+    let s = 0, n = 0;
+    for (let k = -K; k <= K; k++) {
+      const j = clamp(i + k, 0, pts.length - 1);
+      s += raw[j]; n++;
+    }
+    pts[i].y = s / n;
+  }
+  return pts;
+})();
+
+// bucket index so distance queries are O(1) instead of a scan of 1000 points
+const CELL = 48;
+const buckets = new Map();
+const key = (cx, cz) => cx * 100003 + cz;
+for (const p of roadPoints) {
+  const cx = Math.floor(p.x / CELL), cz = Math.floor(p.z / CELL);
+  for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) {
+    const k = key(cx + a, cz + b);
+    let arr = buckets.get(k);
+    if (!arr) buckets.set(k, arr = []);
+    arr.push(p);
+  }
+}
+
+export function nearestRoad(x, z) {
+  const k = key(Math.floor(x / CELL), Math.floor(z / CELL));
+  const arr = buckets.get(k);
+  let best = null, bd = Infinity;
+  if (arr) {
+    for (const p of arr) {
+      const dx = p.x - x, dz = p.z - z, d2 = dx * dx + dz * dz;
+      if (d2 < bd) { bd = d2; best = p; }
+    }
+  } else {
+    // outside the index (far from the road): coarse scan, cheap because it is rare
+    for (let i = 0; i < roadPoints.length; i += 4) {
+      const p = roadPoints[i];
+      const dx = p.x - x, dz = p.z - z, d2 = dx * dx + dz * dz;
+      if (d2 < bd) { bd = d2; best = p; }
+    }
+  }
+  return { d: Math.sqrt(bd), y: best.y, t: best.t, px: best.x, pz: best.z };
+}
+
+export function roadDistance(x, z) { return nearestRoad(x, z).d; }
+
+export function roadAt(t) {
+  const i = clamp(Math.round(t * (roadPoints.length - 1)), 0, roadPoints.length - 1);
+  const a = roadPoints[i], b = roadPoints[Math.min(i + 4, roadPoints.length - 1)];
+  return { x: a.x, z: a.z, y: a.y, heading: Math.atan2(b.x - a.x, b.z - a.z) };
+}
+
+// distance from the corridor edge, in metres, and the road height there. this is what keeps
+// the corridor empty by construction: a prop is placed at a lateral offset drawn from
+// [clearance, far], so it can never land in the lane, no rejection loop involved.
+export function corridorClearance(x, z) {
+  return nearestRoad(x, z).d - ROAD_HALF;
+}
