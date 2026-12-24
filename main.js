@@ -1219,6 +1219,7 @@ function scatter(geo, mat, count, minRoad, sMin, sMax, cast, skipCanyon) {
   inst.count = kept;
   inst.castShadow = !!cast;
   inst.receiveShadow = true;
+  inst.userData.solid = geo.type === 'DodecahedronGeometry';
   scene.add(inst);
 }
 {
@@ -1230,7 +1231,7 @@ function scatter(geo, mat, count, minRoad, sMin, sMax, cast, skipCanyon) {
   }
   shrubGeo.computeVertexNormals();
   scatter(shrubGeo, new THREE.MeshStandardMaterial({ color: 0x5d6040, roughness: 0.95, flatShading: true }), 1100, 5.5, 0.6, 2.0, true, true);
-  scatter(new THREE.DodecahedronGeometry(1, 0), new THREE.MeshStandardMaterial({ color: 0x776555, roughness: 0.93, flatShading: true }), 420, 4.5, 0.2, 0.9, true, true);
+  scatter(new THREE.DodecahedronGeometry(1, 0), new THREE.MeshStandardMaterial({ color: 0x776555, roughness: 0.93, flatShading: true }), 420, 9.0, 0.2, 0.9, true, true);
 }
 // basalt rubble: broken lava and scree along the Tibesti stretch of the track.
 // Cast shadows so the low sun throws hard, long shadows across the road.
@@ -3289,8 +3290,8 @@ function step(dt) {
     if (len > 0.01) {
       const rc2 = new THREE.Raycaster(org, seg.clone().normalize(), 0, len);
       const inT2 = (o) => { let p = o; while (p) { if (p === truck) return true; p = p.parent; } return false; };
-      const cand = scene.children.filter(o => !o.isInstancedMesh && o.type !== 'Points');
-      const hs2 = rc2.intersectObjects(cand, true).filter(h => !inT2(h.object) && !h.object.isInstancedMesh && h.object.type !== 'Points');
+      const cand = scene.children.filter(o => o.type !== 'Points' && (!o.isInstancedMesh || o.userData.solid));
+      const hs2 = rc2.intersectObjects(cand, true).filter(h => !inT2(h.object) && h.object.type !== 'Points');
       window.__camHit = hs2.length ? Math.max(2.4, hs2[0].distance - 0.7) : 0;
     }
   }
@@ -3521,6 +3522,63 @@ if (__q.has('rec')) {
 // debug: drive the sim and the renderer on demand (headless test harness)
 window.__step = (n) => { for (let i = 0; i < (n || 1); i++) step(1 / 60); };
 window.__trafficStep = (dt) => updateTraffic(dt || 0);
+window.__pick = (nx, ny) => {
+  const rc = new THREE.Raycaster();
+  rc.setFromCamera(new THREE.Vector2(nx, ny), camera);
+  const hits = rc.intersectObjects(scene.children, true).slice(0, 4);
+  return hits.map(h => {
+    const box = new THREE.Box3().setFromObject(h.object);
+    const sz = box.getSize(new THREE.Vector3());
+    const mat = Array.isArray(h.object.material) ? h.object.material[0] : h.object.material;
+    return { d: Math.round(h.distance), g: h.object.geometry ? h.object.geometry.type : '', n: h.object.name || '', sx: Math.round(sz.x), sy: Math.round(sz.y), sz: Math.round(sz.z), y: Math.round(h.point.y), col: mat && mat.color ? '#' + mat.color.getHexString() : '', side: mat ? mat.side : -1 };
+  });
+};
+window.__bigList = () => {
+  const out = [], box = new THREE.Box3();
+  scene.traverse(o => {
+    if (!o.isMesh) return;
+    box.setFromObject(o);
+    const sz = box.getSize(new THREE.Vector3());
+    const m = Math.max(sz.x, sz.y, sz.z);
+    if (m < 120) return;
+    out.push({ o: o, g: o.geometry ? o.geometry.type : '', m: m });
+  });
+  out.sort((a, b) => b.m - a.m);
+  window.__bm = out;
+  return out.map((e, i) => i + ':' + e.g + ':' + Math.round(e.m));
+};
+window.__hideBig = (i) => { if (!window.__bm) window.__bigList(); const e = window.__bm[i]; if (!e) return 'none'; e.o.visible = false; return e.g + ' hidden'; };
+window.__showBig = (i) => { if (!window.__bm) return 'none'; const e = window.__bm[i]; if (!e) return 'none'; e.o.visible = true; return e.g + ' shown'; };
+window.__big = () => {
+  const out = [], box = new THREE.Box3();
+  scene.traverse(o => {
+    if (!o.isMesh) return;
+    box.setFromObject(o);
+    const sz = box.getSize(new THREE.Vector3());
+    const m = Math.max(sz.x, sz.y, sz.z);
+    if (m < 120) return;
+    const mat = Array.isArray(o.material) ? o.material[0] : o.material;
+    out.push({ g: o.geometry ? o.geometry.type : '', n: o.name || '', m: m, sx: Math.round(sz.x), sy: Math.round(sz.y), sz: Math.round(sz.z), miny: Math.round(box.min.y), maxy: Math.round(box.max.y), col: mat && mat.color ? '#' + mat.color.getHexString() : '', side: mat ? mat.side : -1, op: mat ? mat.opacity : 1, tr: mat ? mat.transparent : false, vis: o.visible });
+  });
+  out.sort((a, b) => b.m - a.m);
+  return out.slice(0, 14);
+};
+window.__shadow = (on) => { renderer.shadowMap.enabled = !!on; scene.traverse(o => { if (o.material) { const ms = Array.isArray(o.material) ? o.material : [o.material]; ms.forEach(m => { m.needsUpdate = true; }); } }); return renderer.shadowMap.enabled; };
+window.__near = (r) => {
+  const out = [], wp = new THREE.Vector3(), box = new THREE.Box3();
+  scene.traverse(o => {
+    if (!o.isMesh && !o.isSprite && !o.isPoints) return;
+    if (!o.visible) return;
+    o.getWorldPosition(wp);
+    const d = camera.position.distanceTo(wp);
+    if (d > (r || 40)) return;
+    box.setFromObject(o);
+    const sz = box.getSize(new THREE.Vector3()), c = box.getCenter(new THREE.Vector3());
+    out.push({ t: o.type, n: o.name || '', g: o.geometry ? o.geometry.type : '', x: Math.round(c.x), y: Math.round(c.y), z: Math.round(c.z), sx: Math.round(sz.x), sy: Math.round(sz.y), sz: Math.round(sz.z), d: Math.round(d) });
+  });
+  out.sort((a, b) => (b.sx * b.sy * b.sz) - (a.sx * a.sy * a.sz));
+  return { cam: camera.position.toArray().map(v => Math.round(v)), list: out.slice(0, 20) };
+};
 window.__snap = () => { renderer.render(scene, camera); return renderer.domElement.toDataURL('image/jpeg', 0.92); };
 if (LITE) skyUniforms.uNoCloud.value = 1;
 if (__q.get('strip')) setTimeout(() => { window.__stripMode = true; filmstrip(parseInt(__q.get('strip'), 10)); }, 900);
