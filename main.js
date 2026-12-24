@@ -2431,6 +2431,79 @@ function solidHit(px, pz, rad) {
 }
 
 
+// ============================================================ traffic
+// cars running the road both ways, one lane each side
+const TRAFFIC = (() => {
+  const N = roadSamples.length;
+  let seg = 4;
+  { let sum = 0; for (let i = 1; i < 40; i++) sum += Math.hypot(roadSamples[i].x - roadSamples[i - 1].x, roadSamples[i].z - roadSamples[i - 1].z); seg = sum / 39 || 4; }
+  const paints = [0xded8ca, 0x9fa9ae, 0x39434d, 0xb1743c, 0x6f7a55, 0x8d2f26].map(c => new THREE.MeshStandardMaterial({ color: c, roughness: 0.62, metalness: 0.18 }));
+  const glass = new THREE.MeshStandardMaterial({ color: 0x1b2228, roughness: 0.22, metalness: 0.55 });
+  const tyre = new THREE.MeshStandardMaterial({ color: 0x14100e, roughness: 1 });
+  const wheelGeo = new THREE.CylinderGeometry(0.34, 0.34, 0.26, 10);
+  function makeCar(kind) {
+    const g = new THREE.Group();
+    const paint = paints[(rand() * paints.length) | 0];
+    const long = kind === 1 ? 5.6 : 4.1, wide = kind === 1 ? 2.0 : 1.8;
+    const body = new THREE.Mesh(new THREE.BoxGeometry(wide, 0.72, long), paint);
+    body.position.y = 0.66; body.castShadow = true; g.add(body);
+    if (kind === 1) {
+      const cab = new THREE.Mesh(new THREE.BoxGeometry(wide * 0.96, 1.15, 1.5), paint);
+      cab.position.set(0, 1.4, long * 0.22); cab.castShadow = true; g.add(cab);
+      const win = new THREE.Mesh(new THREE.BoxGeometry(wide * 0.86, 0.5, 1.3), glass);
+      win.position.set(0, 1.62, long * 0.22); g.add(win);
+      const bed = new THREE.Mesh(new THREE.BoxGeometry(wide * 0.94, 0.5, long * 0.44), paint);
+      bed.position.set(0, 1.06, -long * 0.24); g.add(bed);
+    } else {
+      const cab = new THREE.Mesh(new THREE.BoxGeometry(wide * 0.94, 0.66, 1.85), paint);
+      cab.position.set(0, 1.32, -0.12); cab.castShadow = true; g.add(cab);
+      const win = new THREE.Mesh(new THREE.BoxGeometry(wide * 0.86, 0.34, 1.7), glass);
+      win.position.set(0, 1.45, -0.12); g.add(win);
+    }
+    [[-wide * 0.52, long * 0.33], [wide * 0.52, long * 0.33], [-wide * 0.52, -long * 0.33], [wide * 0.52, -long * 0.33]].forEach(q => {
+      const m = new THREE.Mesh(wheelGeo, tyre); m.rotation.z = Math.PI / 2; m.position.set(q[0], 0.34, q[1]); g.add(m);
+    });
+    g.traverse(o => { o.frustumCulled = true; });
+    scene.add(g);
+    return g;
+  }
+  const cars = [];
+  const COUNT = 14;
+  for (let i = 0; i < COUNT; i++) {
+    const dir = i % 2 === 0 ? 1 : -1;
+    const kind = rand() < 0.35 ? 1 : 0;
+    cars.push({
+      s: ((i + 0.5) / COUNT) * N,
+      dir: dir,
+      spd: 13 + rand() * 8,
+      lane: (dir > 0 ? 1 : -1) * (2.4 + rand() * 0.5),
+      mesh: makeCar(kind),
+      x: 0, z: 0, len: kind === 1 ? 5.6 : 4.1
+    });
+  }
+  const T = { cars, seg, N };
+  window.__traffic = T;
+  return T;
+})();
+
+function updateTraffic(dt) {
+  const cars = TRAFFIC.cars, N = TRAFFIC.N, seg = TRAFFIC.seg;
+  for (let i = 0; i < cars.length; i++) {
+    const c = cars[i];
+    c.s += (c.dir * c.spd * dt) / seg;
+    if (c.s > N - 3) c.s -= N - 6;
+    if (c.s < 3) c.s += N - 6;
+    const k = Math.max(1, Math.min(N - 2, Math.round(c.s)));
+    const a = roadSamples[k - 1], b = roadSamples[k + 1];
+    const hd = Math.atan2(b.x - a.x, b.z - a.z);
+    const rx = Math.cos(hd), rz = -Math.sin(hd);
+    c.x = roadSamples[k].x + rx * c.lane;
+    c.z = roadSamples[k].z + rz * c.lane;
+    c.mesh.position.set(c.x, terrainH(c.x, c.z), c.z);
+    c.mesh.rotation.y = hd + (c.dir < 0 ? Math.PI : 0);
+  }
+}
+
 // ============================================================ dust
 const dust = (() => {
   const MAX = 380;
@@ -3132,6 +3205,23 @@ function step(dt) {
       break;
     }
   }
+  // traffic: the truck does not pass through another car
+  {
+    const cars = TRAFFIC.cars;
+    for (let i = 0; i < cars.length; i++) {
+      const c = cars[i];
+      const dx = state.x - c.x, dz = state.z - c.z;
+      if (dx > 7 || dx < -7 || dz > 7 || dz < -7) continue;
+      const dd = Math.hypot(dx, dz), need = 2.3;
+      if (dd < need) {
+        const nx = dd > 0.001 ? dx / dd : 1, nz = dd > 0.001 ? dz / dd : 0;
+        state.x = c.x + nx * need;
+        state.z = c.z + nz * need;
+        state.speed = state.speed > 0 ? Math.min(state.speed * 0.15, 1.8) : Math.max(state.speed, -1.2);
+        window.__hitCar = (window.__hitCar || 0) + 1;
+      }
+    }
+  }
   updateGame(dt);
 
   let gy = terrainH(state.x, state.z);
@@ -3306,6 +3396,7 @@ function frame() {
       }
     }
   }
+  updateTraffic(window.__simN ? window.__simN / 60 : dt);
   if (window.__simN) { for (let k = 0; k < window.__simN; k++) step(1 / 60); }
   else step(dt);
   renderer.render(scene, camera);
@@ -3427,5 +3518,9 @@ if (__q.has('rec')) {
     } catch (err) { document.title = 'REC ERR ' + err; }
   }, 1500);
 }
+// debug: drive the sim and the renderer on demand (headless test harness)
+window.__step = (n) => { for (let i = 0; i < (n || 1); i++) step(1 / 60); };
+window.__trafficStep = (dt) => updateTraffic(dt || 0);
+window.__snap = () => { renderer.render(scene, camera); return renderer.domElement.toDataURL('image/jpeg', 0.92); };
 if (LITE) skyUniforms.uNoCloud.value = 1;
 if (__q.get('strip')) setTimeout(() => { window.__stripMode = true; filmstrip(parseInt(__q.get('strip'), 10)); }, 900);
