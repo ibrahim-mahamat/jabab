@@ -2962,10 +2962,10 @@ function step(dt) {
   const t = clock.elapsedTime;
 
   const steerIn = (keys.left ? 1 : 0) - (keys.right ? 1 : 0);
-  const MAXSPD = 47 * (1 + 0.05 * game.eng) * (game.veh === 1 ? 0.92 : 1);
-  const ACC = 9.4 * (1 + 0.06 * game.eng) * (game.veh === 1 ? 0.88 : 1);
+  const MAXSPD = 56 * (1 + 0.05 * game.eng) * (game.veh === 1 ? 0.92 : 1);
+  const ACC = 12.6 * (1 + 0.06 * game.eng) * (game.veh === 1 ? 0.88 : 1);
   if (keys.gas) {
-    if (state.gear > 0) state.speed += (ACC * (1 - Math.min(1, Math.max(0, state.speed) / MAXSPD) * 0.85)) * dt;
+    if (state.gear > 0) state.speed += (ACC * (1 - Math.pow(Math.min(1, Math.max(0, state.speed) / MAXSPD), 2.1) * 0.92)) * dt;
     else state.speed -= (ACC * 0.62 * (1 - Math.min(1, Math.max(0, -state.speed) / 9.0) * 0.85)) * dt;
   }
   if (keys.brake) {
