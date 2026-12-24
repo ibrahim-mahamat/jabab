@@ -403,11 +403,36 @@ function roadDistance(x, z) {
   return { d: Math.sqrt(best), i: bi };
 }
 
+// THE DRIVING SURFACE. the visible ground carries dunes, ridges and wadi cuts. the truck must
+// never sink into them, so the surface it rides is a separate, heavily smoothed field: the same
+// country at the scale of a few hundred metres, with the detail removed. relief is decoration
+// around the wheels, not something they can fall into.
+const SN = 48;
+const smoothH = new Float32Array(SN * SN);
+{
+  const half = SIZE / 2, cell = SIZE / (SN - 1);
+  for (let r = 0; r < SN; r++) {
+    const z = -half + r * cell;
+    for (let c = 0; c < SN; c++) {
+      const x = -half + c * cell;
+      let sum = 0, wsum = 0;
+      for (let dz = -2; dz <= 2; dz++) {
+        for (let dx = -2; dx <= 2; dx++) {
+          const w = 1 / (1 + Math.abs(dx) + Math.abs(dz));
+          sum += terrainH(x + dx * 210, z + dz * 210) * w;
+          wsum += w;
+        }
+      }
+      smoothH[r * SN + c] = sum / wsum;
+    }
+  }
+}
+
 // the truck has to ride the road surface, not the ground grid: the grid is 52 m cells and it
 // interpolates across the carved corridor, so sampling it alone put the wheels under the tarmac
 // on the crown and on the diagonal crossings. near the centreline the road profile wins.
 function groundY(x, z) {
-  const g = terrainH(x, z);
+  const g = sampleGrid(smoothH, SN, SIZE, x, z);
   const rd = roadDistance(x, z);
   if (rd.d > 11) return g;
   const ry = roadSamples[rd.i].y;
@@ -3959,16 +3984,22 @@ function step(dt) {
     }
   }
 
-  let gy = groundY(state.x, state.z);
+  // sample the surface under each wheel, not just under the middle: on the crown, at the edge
+  // of the tarmac and across a slope the middle sits high and the wheels cut into the ground,
+  // which is what he kept seeing. the body rides the highest contact and tilts to the others.
+  const wFL = groundY(state.x + fwd.x * 1.55 - rightV.x * 0.79, state.z + fwd.z * 1.55 - rightV.z * 0.79);
+  const wFR = groundY(state.x + fwd.x * 1.55 + rightV.x * 0.79, state.z + fwd.z * 1.55 + rightV.z * 0.79);
+  const wRL = groundY(state.x - fwd.x * 1.60 - rightV.x * 0.79, state.z - fwd.z * 1.60 - rightV.z * 0.79);
+  const wRR = groundY(state.x - fwd.x * 1.60 + rightV.x * 0.79, state.z - fwd.z * 1.60 + rightV.z * 0.79);
+  const hF = (wFL + wFR) * 0.5, hB = (wRL + wRR) * 0.5;
+  const hR = (wFR + wRR) * 0.5, hL = (wFL + wRL) * 0.5;
+  const gyAvg = (wFL + wFR + wRL + wRR) * 0.25;
+  const gyHi = Math.max(wFL, wFR, wRL, wRR);
+  let gy = Math.max(gyAvg, gyHi - 0.10);        // never let a wheel go under the surface
   truck.position.set(state.x, gy, state.z);
   truck.rotation.y = state.heading + Math.PI;   // GLB faces -Z, travel is +fwd
-
-  const hF = terrainH(state.x + fwd.x * 1.55, state.z + fwd.z * 1.55);
-  const hB = terrainH(state.x - fwd.x * 1.60, state.z - fwd.z * 1.60);
-  const hR = terrainH(state.x + rightV.x * 0.79, state.z + rightV.z * 0.79);
-  const hL = terrainH(state.x - rightV.x * 0.79, state.z - rightV.z * 0.79);
-  state.pitch += (Math.atan2(hF - hB, 3.15) - state.pitch) * Math.min(1, dt * 6);
-  state.roll += (Math.atan2(hR - hL, 1.58) - state.roll) * Math.min(1, dt * 6);
+  state.pitch += (Math.atan2(hF - hB, 3.15) - state.pitch) * Math.min(1, dt * 8);
+  state.roll += (Math.atan2(hR - hL, 1.58) - state.roll) * Math.min(1, dt * 8);
   truckBody.rotation.set(-state.pitch, 0, state.roll);
   truckBody.position.y = Math.sin(t * 12.7) * 0.005 * Math.min(1, Math.abs(state.speed) / 12);
 
@@ -4131,19 +4162,49 @@ const AUD = (() => {
     const nb = noiseBuf(2);
 
     // engine: a diesel six, two saws and a sub under a lowpass that opens with throttle
-    eFilt = ctx.createBiquadFilter(); eFilt.type = 'lowpass'; eFilt.frequency.value = 420; eFilt.Q.value = 2.4;
+    // a diesel fires once per cylinder per two revolutions: four cylinders, so firing frequency
+    // is rpm/30. the exhaust is that frequency with its real harmonic series, not a detuned saw,
+    // and it is amplitude modulated once per firing, which is the knock you hear from the cab.
+    const NH = 18;
+    const mkWave = (tilt, even) => {
+      const real = new Float32Array(NH), imag = new Float32Array(NH);
+      for (let h = 1; h < NH; h++) {
+        const a = Math.pow(h, -tilt) * (even && h % 2 === 0 ? 0.55 : 1);
+        imag[h] = a * (h % 3 === 0 ? 0.7 : 1);
+        real[h] = a * 0.18 * Math.sin(h * 1.7);
+      }
+      return ctx.createPeriodicWave(real, imag, { disableNormalization: false });
+    };
+    const waveHeavy = mkWave(0.9, false);
+    const waveLight = mkWave(1.5, false);
+    eFilt = ctx.createBiquadFilter(); eFilt.type = 'lowpass'; eFilt.frequency.value = 420; eFilt.Q.value = 0.9;
     eGain = ctx.createGain(); eGain.gain.value = 0;
-    e1 = ctx.createOscillator(); e1.type = 'sawtooth'; e1.frequency.value = 60;
-    e2 = ctx.createOscillator(); e2.type = 'square'; e2.frequency.value = 91;
-    eSub = ctx.createOscillator(); eSub.type = 'sine'; eSub.frequency.value = 31;
-    const g2 = ctx.createGain(); g2.gain.value = 0.30;
-    const gs = ctx.createGain(); gs.gain.value = 0.65;
+    e1 = ctx.createOscillator(); e1.setPeriodicWave(waveLight); e1.frequency.value = 27;   // firing freq
+    e2 = ctx.createOscillator(); e2.setPeriodicWave(waveHeavy); e2.frequency.value = 54;   // 2nd harmonic body
+    eSub = ctx.createOscillator(); eSub.type = 'sine'; eSub.frequency.value = 27;          // the thump
+    const g2 = ctx.createGain(); g2.gain.value = 0.34;
+    const gs = ctx.createGain(); gs.gain.value = 0.55;
     e1.connect(eFilt); e2.connect(g2); g2.connect(eFilt); eSub.connect(gs); gs.connect(eFilt);
-    eFilt.connect(eGain); eGain.connect(master);
+    // the per-firing pulse: an LFO at the firing frequency gating the exhaust
+    const pulse = ctx.createGain(); pulse.gain.value = 0.62;
+    const pLfo = ctx.createOscillator(); pLfo.type = 'sine'; pLfo.frequency.value = 27;
+    const pDepth = ctx.createGain(); pDepth.gain.value = 0.34;
+    pLfo.connect(pDepth); pDepth.connect(pulse.gain);
+    // a second, slightly detuned LFO for roughness so it never settles into a steady tone
+    const rough = ctx.createOscillator(); rough.type = 'triangle'; rough.frequency.value = 7.3;
+    const rDepth = ctx.createGain(); rDepth.gain.value = 0.05;
+    rough.connect(rDepth); rDepth.connect(pulse.gain);
+    eFilt.connect(pulse); pulse.connect(eGain); eGain.connect(master);
+    pLfo.start(); rough.start();
     const eNS = ctx.createBufferSource(); eNS.buffer = nb; eNS.loop = true;
     const eBP = ctx.createBiquadFilter(); eBP.type = 'bandpass'; eBP.frequency.value = 105; eBP.Q.value = 1.1;
     eNoiseGain = ctx.createGain(); eNoiseGain.gain.value = 0;
     eNS.connect(eBP); eBP.connect(eNoiseGain); eNoiseGain.connect(master);
+    // mechanical noise sits under the exhaust, not on top of it
+    const eNS2 = ctx.createBufferSource(); eNS2.buffer = nb; eNS2.loop = true;
+    const eHP = ctx.createBiquadFilter(); eHP.type = 'bandpass'; eHP.frequency.value = 1400; eHP.Q.value = 0.8;
+    const eMech = ctx.createGain(); eMech.gain.value = 0.012;
+    eNS2.connect(eHP); eHP.connect(eMech); eMech.connect(master); eNS2.start();
     e1.start(); e2.start(); eSub.start(); eNS.start();
 
     // tyres: noise banded by surface, plus a low rumble that only shows on sand and gravel
@@ -4252,14 +4313,17 @@ const AUD = (() => {
     const spd = Math.abs(state.speed);
     const thr = (typeof keys !== 'undefined' && keys.gas) ? 1 : 0;
     const brk = (typeof keys !== 'undefined' && keys.brake) ? 1 : 0;
-    const rpm = 700 + spd * 46 + thr * 950;
-    const f = 24 + rpm * 0.030;
-    e1.frequency.value = f;
-    e2.frequency.value = f * 1.503;
-    eSub.frequency.value = f * 0.5;
-    eFilt.frequency.value = 340 + thr * 900 + spd * 9 + brk * 120;
-    eGain.gain.value = 0.045 + thr * 0.085 + Math.min(0.055, spd * 0.0011);
-    eNoiseGain.gain.value = 0.012 + thr * 0.022;
+    const rpmTarget = 760 + spd * 44 + thr * 1050;
+    window.__rpm = (window.__rpm || 760) + (rpmTarget - window.__rpm) * Math.min(1, dt * (thr ? 5.5 : 3.0));
+    const rpm = window.__rpm;
+    const fire = Math.max(12, rpm / 30);          // four cylinders: one firing per 30 rpm
+    e1.frequency.setTargetAtTime(fire, ctx.currentTime, 0.05);
+    e2.frequency.setTargetAtTime(fire * 2, ctx.currentTime, 0.05);
+    eSub.frequency.setTargetAtTime(fire * 0.5, ctx.currentTime, 0.06);
+    // load opens the exhaust: more harmonics, brighter, louder
+    eFilt.frequency.setTargetAtTime(260 + thr * 1500 + spd * 11 + brk * 90, ctx.currentTime, 0.08);
+    eGain.gain.setTargetAtTime(0.05 + thr * 0.11 + Math.min(0.06, spd * 0.0012), ctx.currentTime, 0.06);
+    eNoiseGain.gain.setTargetAtTime(0.008 + thr * 0.014, ctx.currentTime, 0.08);
 
     const sealed = state.surf ? 1 : 0;
     tFilt.frequency.value = sealed ? 1650 : 780;
