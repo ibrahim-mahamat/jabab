@@ -130,7 +130,6 @@ export function buildHilux(RAPIER, world, start, tune = {}) {
     }
     if (unit) { c2.fillStyle = '#8f96a1'; c2.font = '22px sans-serif'; c2.textAlign = 'center'; c2.fillText(unit, 128, 178); }
     const tx = new THREE.CanvasTexture(cv); tx.anisotropy = 4;
-    tx.wrapS = THREE.RepeatWrapping; tx.repeat.x = -1; tx.offset.x = 1;
     return tx;
   }
   const dialGroups = [], needles = [];
@@ -339,8 +338,8 @@ export function buildHilux(RAPIER, world, start, tune = {}) {
     const kmh = Math.abs(speed) * 3.6;
     const f1 = Math.min(1, kmh / 160);
     const f2 = Math.min(1, load);
-    needles[0].rotation.z = (135 - 270 * f1) * Math.PI / 180;
-    needles[1].rotation.z = (135 - 270 * f2) * Math.PI / 180;
+    needles[0].rotation.z = (225 - 270 * f1) * Math.PI / 180;
+    needles[1].rotation.z = (225 - 270 * f2) * Math.PI / 180;
   }
   function afterStep() {}
   return { group, body, update, afterStep, updateGauges, state, tune: TUNE, setOutfit };
