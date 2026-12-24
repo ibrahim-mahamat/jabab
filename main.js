@@ -989,7 +989,8 @@ function makeRoadTexture() {
     sh.uniforms.uTarmac = { value: tarmacTex };
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec2 vRoadUv;\nattribute float aSurf;\nvarying float vSurf;\nvarying float vWZ;')
-      .replace('#include <uv_vertex>', '#include <uv_vertex>\nvRoadUv = uv;\nvSurf = aSurf;\nvWZ = (modelMatrix * vec4(transformed,1.0)).z;');
+      .replace('#include <uv_vertex>', '#include <uv_vertex>\nvRoadUv = uv;\nvSurf = aSurf;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvWZ = (modelMatrix * vec4(transformed,1.0)).z;');
     sh.fragmentShader = sh.fragmentShader
       .replace('#include <common>', `#include <common>
         varying vec2 vRoadUv; varying float vSurf; varying float vWZ; uniform sampler2D uTarmac;
