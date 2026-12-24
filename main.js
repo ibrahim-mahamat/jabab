@@ -21,11 +21,29 @@ function decodeHeights(blob, n) {
   return out;
 }
 // near field
-const N = TERRAIN.grid, SIZE = TERRAIN.size, HALF = SIZE / 2;
-const hRaw = decodeHeights(TERRAIN.heights, N);
-const heights = hRaw.map(v => v * TERRAIN.heightMax);
+// open world: the baked height fields were authored over 4 km. the whole world is stretched
+// by KS and the near field is resampled to a finer grid, so the corridor carve, the roadside
+// and the towns still have detail at 20 km out instead of 4.
+const KS = 5;
+const N = 384, SIZE = TERRAIN.size * KS, HALF = SIZE / 2;
+const hRaw0 = decodeHeights(TERRAIN.heights, TERRAIN.grid);
+const hRaw = (() => {
+  const n0 = TERRAIN.grid, out = new Float32Array(N * N);
+  for (let r = 0; r < N; r++) {
+    const fz = r / (N - 1) * (n0 - 1), cz = Math.min(n0 - 2, Math.floor(fz)), tz = fz - cz;
+    for (let c = 0; c < N; c++) {
+      const fx = c / (N - 1) * (n0 - 1), cx2 = Math.min(n0 - 2, Math.floor(fx)), tx = fx - cx2;
+      const a = hRaw0[cz * n0 + cx2], b = hRaw0[cz * n0 + cx2 + 1];
+      const cc = hRaw0[(cz + 1) * n0 + cx2], d = hRaw0[(cz + 1) * n0 + cx2 + 1];
+      out[r * N + c] = (a * (1 - tx) + b * tx) * (1 - tz) + (cc * (1 - tx) + d * tx) * tz;
+    }
+  }
+  return out;
+})();
+const heights = new Float32Array(N * N);
+for (let i = 0; i < hRaw.length; i++) heights[i] = hRaw[i] * TERRAIN.heightMax;
 // far field
-const FN = FAR.grid, FSIZE = FAR.size, FHALF = FSIZE / 2;
+const FN = FAR.grid, FSIZE = FAR.size * KS, FHALF = FSIZE / 2;
 const fRaw = decodeHeights(FAR.heights, FN);
 const fHeights = fRaw.map(v => v * FAR.heightMax);
 
@@ -36,7 +54,16 @@ function sampleGrid(arr, n, size, x, z) {
   const a = arr[cz * n + cx], b = arr[cz * n + cx + 1], c = arr[(cz + 1) * n + cx], d = arr[(cz + 1) * n + cx + 1];
   return (a * (1 - tx) + b * tx) * (1 - tz) + (c * (1 - tx) + d * tx) * tz;
 }
-const terrainH = (x, z) => sampleGrid(heights, N, SIZE, x, z);
+// past the near field the far field takes over, blended, so the ground never ends at an edge
+const NEAR_EDGE = HALF * 0.88, EDGE_BLEND = HALF * 0.12;
+const terrainH = (x, z) => {
+  const m = Math.max(0, Math.min(1, (Math.max(Math.abs(x), Math.abs(z)) - NEAR_EDGE) / EDGE_BLEND));
+  const nx = x < -HALF ? -HALF : (x > HALF ? HALF : x), nz = z < -HALF ? -HALF : (z > HALF ? HALF : z);
+  const near = sampleGrid(heights, N, SIZE, nx, nz);
+  if (m <= 0) return near;
+  const far = sampleGrid(fHeights, FN, FSIZE, x, z) - 2.2;
+  return near * (1 - m) + far * m;
+};
 
 // ============================================================ regional relief
 const ROUTE_PTS = [[-330, 1780], [-190, 1190], [-40, 620], [70, 120], [120, -440], [40, -1000], [-110, -1440], [-280, -1800]];
@@ -108,6 +135,7 @@ const REGION_FEATS = (() => {
     if (routeDist2(x, z) < r + 60) continue;
     out.push({ x, z, r, h, k: 1.6, type: 'swell' });
   }
+  out.forEach(f => { f.x *= KS; f.z *= KS; f.r *= KS; });
   return out;
 })();
 
@@ -152,22 +180,49 @@ function addRelief(arr, n, size, farScale, maskFn) {
           if (f.crater && d < 0.26) add -= f.h * 0.42 * (1 - d / 0.26) * lobes;
         }
       }
-      if (z > 620) {
+      if (z > 620 * KS) {
         const lava = Math.sin(x * 0.014 + z * 0.011) * Math.sin(z * 0.019 - x * 0.007);
-        add += Math.max(0, lava) * 9.0 * sstep(620, 900, z);
+        add += Math.max(0, lava) * 9.0 * sstep(620 * KS, 900 * KS, z);
       }
       if (maskFn) add *= maskFn(x, z);
       if (add !== 0) arr[cz * n + cx] += add;
     }
   }
 }
-addRelief(heights, N, SIZE, 1.0, (x, z) => (1 - 0.94 * bandW(z, -140, 2600, 340)) * (1 - 0.99 * bandW(z, -4200, -60, 200)));
-addRelief(fHeights, FN, FSIZE, 1.9, (x, z) => (1 - 0.94 * bandW(z, -140, 2600, 340)) * (1 - 0.99 * bandW(z, -4200, -60, 200)));
+addRelief(heights, N, SIZE, 1.0, (x, z) => (1 - 0.94 * bandW(z, -140 * KS, 2600 * KS, 340 * KS)) * (1 - 0.99 * bandW(z, -4200 * KS, -60 * KS, 200 * KS)));
+addRelief(fHeights, FN, FSIZE, 1.9, (x, z) => (1 - 0.94 * bandW(z, -140 * KS, 2600 * KS, 340 * KS)) * (1 - 0.99 * bandW(z, -4200 * KS, -60 * KS, 200 * KS)));
+
+// dunes, wadis and broad gravel swells over the whole map. without this the desert is a dead
+// flat plane to the horizon and the road looks like a carpet laid on sand.
+{
+  const half = SIZE / 2, cell = SIZE / (N - 1);
+  const swell = (x, z) => {
+    let v = 0, a = 0.5, f = 1;
+    for (let o = 0; o < 4; o++) {
+      v += a * Math.sin(x * f * 0.0017 + Math.cos(z * f * 0.0012 + o) * 2.2) * Math.cos(z * f * 0.0014 - o * 1.7);
+      a *= 0.52; f *= 2.09;
+    }
+    return v;
+  };
+  for (let r = 0; r < N; r++) {
+    const z = -half + r * cell;
+    for (let c = 0; c < N; c++) {
+      const x = -half + c * cell;
+      // long dunes, crests running roughly east-west, and shallow wadi cuts between the swells
+      const dune = Math.sin(x * 0.0021 + Math.sin(z * 0.0016) * 1.9) * Math.exp(-Math.pow(Math.sin(z * 0.0030), 2) * 0.7);
+      const wadi = -Math.max(0, Math.sin(z * 0.00085 + x * 0.00042) - 0.52) * 11.0;
+      // sand ridges at 150-350 m, the scale that reads from the cab
+      const ridge = Math.sin(x * 0.019 + z * 0.006 + Math.sin(z * 0.011) * 1.6) * 0.6
+                  + Math.sin(x * 0.008 - z * 0.014 + 1.3) * 0.4;
+      heights[r * N + c] += dune * 2.8 + swell(x, z) * 7.2 + wadi + ridge * 3.4;
+    }
+  }
+}
 
 function regionAt(z) {
-  const basalt = sstep(700, 940, z);
-  const sand = bandW(z, 40, 640, 230) * (1 - basalt);
-  const south = 1 - sstep(-1080, -820, z);
+  const basalt = sstep(700 * KS, 940 * KS, z);
+  const sand = bandW(z, 40 * KS, 640 * KS, 230 * KS) * (1 - basalt);
+  const south = 1 - sstep(-1080 * KS, -820 * KS, z);
   return [basalt, sand, south];
 }
 
@@ -187,7 +242,7 @@ const maxAniso = renderer.capabilities.getMaxAnisotropy();
 
 const scene = new THREE.Scene();
 window.__scene = scene;
-const camera = new THREE.PerspectiveCamera(58, innerWidth / innerHeight, 0.5, 20000);
+const camera = new THREE.PerspectiveCamera(58, innerWidth / innerHeight, 0.5, 160000);
 window.__cam = camera;
 
 // ============================================================ sun + sky
@@ -234,12 +289,12 @@ const skyMat = new THREE.ShaderMaterial({
     gl_FragColor = vec4(col, 1.0);
   }`
 });
-const sky = new THREE.Mesh(new THREE.SphereGeometry(9000, 40, 24), skyMat);
+const sky = new THREE.Mesh(new THREE.SphereGeometry(60000, 40, 24), skyMat);
 sky.frustumCulled = false;
 scene.add(sky);
 if (new URLSearchParams(location.search).has('nosky')) sky.visible = false;
 
-scene.fog = new THREE.FogExp2(0xc3a173, 0.00044);
+scene.fog = new THREE.FogExp2(0xc3a173, 0.00009);
 
 const sun = new THREE.DirectionalLight(0xffc286, 2.95);
 sun.castShadow = true;
@@ -278,7 +333,8 @@ const roadCurve = new THREE.CatmullRomCurve3([
   new THREE.Vector3(-110, 0, -1440),
   new THREE.Vector3(-280, 0, -1800)
 ], false, 'catmullrom', 0.5);
-const RP = 460;
+roadCurve.points.forEach(pt => { pt.x *= KS; pt.z *= KS; });
+const RP = 1400;
 const roadSamples = [];
 {
   const pts = [];
@@ -309,6 +365,31 @@ const roadSamples = [];
       else if (allDirt) tar = 0;
       else if (!canyonBand && !basaltBand) tar = (seg % 2 === 1) ? 1 : 0;
       roadSamples[i].surf = tar;
+    }
+  }
+}
+
+// the ground never humps through the road: stamp the smoothed road profile into the height
+// field along the corridor, full width inside 12 m, blended out to 26 m. without this a dune
+// between the camera and the truck hid the truck, and the truck itself sank into the sand.
+{
+  const half = SIZE / 2, cell = SIZE / (N - 1);
+  const R = Math.ceil(34 / cell);
+  for (let i = 0; i < roadSamples.length; i++) {
+    const rs = roadSamples[i];
+    const cx = Math.round((rs.x + half) / cell), cz = Math.round((rs.z + half) / cell);
+    for (let ix = cx - R; ix <= cx + R; ix++) {
+      if (ix < 0 || ix >= N) continue;
+      const wx = ix * cell - half;
+      for (let iz = cz - R; iz <= cz + R; iz++) {
+        if (iz < 0 || iz >= N) continue;
+        const wz = iz * cell - half;
+        const d = Math.hypot(wx - rs.x, wz - rs.z);
+        if (d > 34) continue;
+        const t = d <= 13 ? 1 : 1 - (d - 13) / 21;
+        const k = iz * N + ix;
+        heights[k] = heights[k] * (1 - t) + rs.y * t;
+      }
     }
   }
 }
@@ -402,7 +483,7 @@ const sandTex = (() => {
 // the track, sky visible in the gaps, hard vertical jointing on the faces,
 // strata stepping at several heights, dark varnish streaks off the rims.
 function canyonWalls() {
-  const Z_HI = 660, Z_LO = 110;
+  const Z_HI = 660 * KS, Z_LO = 110 * KS;
   const idx = [];
   for (let i = 0; i < roadSamples.length; i++) {
     const z = roadSamples[i].z;
@@ -464,16 +545,17 @@ function canyonWalls() {
     while (u0 < totalU - 12) {
       const r1 = rnd2(seg, side * 3.1), r2 = rnd2(seg * 2.7 + 5.0, side * 1.7);
       const r3 = rnd2(seg * 4.3 + 11.0, side * 5.3);
-      const segLen = 30 + r1 * 22;
-      const gapLen = 9 + r2 * 14;
+      // a butte, not a wall: short blocks with wide open ground between them
+      const segLen = 13 + r1 * 21;
+      const gapLen = 45 + r2 * 155;
       const uA = u0, uB = Math.min(totalU, u0 + segLen);
       u0 = uB + gapLen; seg++;
       if (uB - uA < 10) continue;
       const rA = rowAt(uA), rB = rowAt(uB);
       if (rB - rA < 2) continue;
-      const dBase = 36 + 8 * r3;
-      const depth = 24 + r2 * 20;
-      const Htop = 50 + r1 * 32;
+      const dBase = 62 + 250 * r3 * r3;      // 62 m to 310 m off the track
+      const depth = 13 + r2 * 19;
+      const Htop = 22 + r1 * 46;
       const start = vbase;
       const nRows = rB - rA + 1;
       for (let rr = 0; rr < nRows; rr++) {
@@ -494,7 +576,8 @@ function canyonWalls() {
         for (let j = 0; j < NL; j++) {
           const lvj = LV[j];
           const hy = by + H * lvj * (1.0 - 0.30 * rimCut * Math.pow(lvj, 4.0));
-          let off = d - TAL[j] * (0.6 + 0.4 * Math.sin(U[r] * 0.13 + j * 1.7));
+          const mush = r3 < 0.34 ? (0.42 + 0.80 * sstep(0.16, 0.70, lvj)) : 1.0;
+          let off = d - TAL[j] * mush * (0.6 + 0.4 * Math.sin(U[r] * 0.13 + j * 1.7));
           off -= lean * lvj * lvj;
           // erode the face: several octaves, different scale per tower
           off += 2.6 * fbm2(U[r] * 0.085 + seed, hy * 0.115 + seed * 0.7);
@@ -594,7 +677,11 @@ function canyonWalls() {
         c = mix(vec3(0.520, 0.410, 0.300), c, smoothstep(0.0, 0.06, vUV2.y));
         c *= mix(0.84, 1.0, smoothstep(0.0, 0.13, vUV2.y));
         diffuseColor.rgb *= c;
-        diffuseColor.rgb = min(diffuseColor.rgb, vec3(0.60, 0.42, 0.31));
+        diffuseColor.rgb = min(diffuseColor.rgb, vec3(0.72, 0.60, 0.46));
+        {
+          float g0 = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
+          diffuseColor.rgb = mix(vec3(g0 * 1.06, g0 * 0.97, g0 * 0.82), diffuseColor.rgb, 0.38);
+        }
         totalEmissiveRadiance += c * 0.13;
       `)
       .replace('#include <normal_fragment_maps>', `
@@ -849,7 +936,7 @@ function makeRoadTexture() {
   const w = 256, h = 1024, cv = document.createElement('canvas');
   cv.width = w; cv.height = h;
   const g = cv.getContext('2d');
-  g.fillStyle = '#8b6d55'; g.fillRect(0, 0, w, h);
+  g.fillStyle = '#6d5138'; g.fillRect(0, 0, w, h);
   const img = g.getImageData(0, 0, w, h), d = img.data;
   for (let i = 0; i < d.length; i += 4) {
     const n = (Math.random() - 0.5) * 40;
@@ -859,7 +946,7 @@ function makeRoadTexture() {
   for (const cx of [w * 0.29, w * 0.71]) {
     const grad = g.createLinearGradient(cx - 30, 0, cx + 30, 0);
     grad.addColorStop(0, 'rgba(108,88,70,0)');
-    grad.addColorStop(0.5, 'rgba(84,64,50,0.66)');
+    grad.addColorStop(0.5, 'rgba(58,42,30,0.80)');
     grad.addColorStop(1, 'rgba(108,88,70,0)');
     g.fillStyle = grad; g.fillRect(cx - 30, 0, 60, h);
   }
@@ -873,11 +960,11 @@ function makeRoadTexture() {
     g.beginPath(); g.ellipse(x0, y, 60 + Math.random() * 70, 4 + Math.random() * 9, 0.02, 0, 7); g.fill();
   }
   const cg = g.createLinearGradient(0, 0, w, 0);
-  cg.addColorStop(0, 'rgba(64,50,38,0.55)');
-  cg.addColorStop(0.16, 'rgba(140,116,92,0.05)');
-  cg.addColorStop(0.5, 'rgba(178,152,124,0.30)');
-  cg.addColorStop(0.84, 'rgba(140,116,92,0.05)');
-  cg.addColorStop(1, 'rgba(64,50,38,0.55)');
+  cg.addColorStop(0, 'rgba(48,36,26,0.62)');
+  cg.addColorStop(0.16, 'rgba(120,98,76,0.05)');
+  cg.addColorStop(0.5, 'rgba(150,126,100,0.22)');
+  cg.addColorStop(0.84, 'rgba(120,98,76,0.05)');
+  cg.addColorStop(1, 'rgba(48,36,26,0.62)');
   g.fillStyle = cg; g.fillRect(0, 0, w, h);
   for (let i = 0; i < 900; i++) {
     const x = Math.random() * w, y = Math.random() * h, r = Math.random() * 1.1 + 0.25;
@@ -1157,12 +1244,12 @@ const grassField = (() => {
       const a = rand() * 6.283, rr = GRASS_R * Math.sqrt(rand());
       const x = cx + Math.cos(a) * rr, z = cz + Math.sin(a) * rr;
       const rd = roadDistance(x, z).d;
-      if (rd < 8.7 || rd > 200) continue;
+      if (rd < 12.5 || rd > 200) continue;
       const hc = terrainH(x, z);
       const avg = (terrainH(x + 6, z) + terrainH(x - 6, z) + terrainH(x, z + 6) + terrainH(x, z - 6)) * 0.25;
       const hollow = clamp((avg - hc) * 2.2, 0, 1);
       const pn = patchNoise(x, z);
-      const edge = rd < 9 ? 0.75 : 1.0;
+      const edge = rd < 13 ? 0.75 : 1.0;
       const north = 1.0 - sstep(680, 900, z);
       const accept = (clamp((pn - 0.52) * 4.4, 0, 1) * (0.55 + 0.5 * hollow)) * 0.45 * edge * (0.05 + 0.95 * north) * ((z < 700 && z > 80) ? 0.13 : 1.0);
       if (rand() < accept) return [x, z];
@@ -1204,7 +1291,9 @@ const grassField = (() => {
 let grassAnchorX = (roadSamples[6] || { x: 0 }).x, grassAnchorZ = (roadSamples[6] || { z: 0 }).z;
 const ROCKS = [];
 window.__rocks = ROCKS;
+const SCATTERK = 2;
 function scatter(geo, mat, count, minRoad, sMin, sMax, cast, skipCanyon) {
+  count = Math.round(count * SCATTERK);
   const inst = new THREE.InstancedMesh(geo, mat, count);
   const m = new THREE.Matrix4(), q = new THREE.Quaternion(), sc = new THREE.Vector3(), p = new THREE.Vector3();
   const up = new THREE.Vector3(0, 1, 0);
@@ -1213,7 +1302,7 @@ function scatter(geo, mat, count, minRoad, sMin, sMax, cast, skipCanyon) {
     let x, z, tries = 0;
     do { x = (rand() - 0.5) * SIZE * 0.97; z = (rand() - 0.5) * SIZE * 0.97; tries++; }
     while (roadDistance(x, z).d < minRoad && tries < 20);
-    if (skipCanyon && z < 700 && z > 80) continue;
+    if (skipCanyon && z < 700 * KS && z > 80 * KS) continue;
     const y = terrainH(x, z), s = sMin + rand() * (sMax - sMin);
     p.set(x, y, z);
     q.setFromAxisAngle(up, rand() * 6.283);
@@ -1309,7 +1398,7 @@ function talusField(count, sLo, sHi, rMin, rMax, sMin, sMax) {
   }
   geo.computeVertexNormals();
   const mat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.95, metalness: 0, flatShading: true, map: talusTex, normalMap: talusNrm, normalScale: new THREE.Vector2(0.7, 0.7) });
-  mat.color.setRGB(1.34, 1.22, 1.08);
+  mat.color.setRGB(1.12, 1.07, 0.97);   // buff sandstone, not the red of a US slot canyon
   const inst = new THREE.InstancedMesh(geo, mat, count);
   const m = new THREE.Matrix4(), q = new THREE.Quaternion(), sc = new THREE.Vector3(), p = new THREE.Vector3(), eu = new THREE.Euler();
   const ca = new THREE.Color(0xe2cdae), cb = new THREE.Color(0xa88e73), cc = new THREE.Color();
@@ -2370,6 +2459,8 @@ function minaret(g, x, z, rot, S) {
   return m;
 }
 
+// an unpaved town still has a street: compacted earth, darker and tighter than the open ground
+const dirtStreetMat = new THREE.MeshStandardMaterial({ color: 0x7d6349, roughness: 1, metalness: 0, side: THREE.DoubleSide });
 const tarMat = (() => {
   const c = document.createElement('canvas'); c.width = c.height = 64;
   const g2 = c.getContext('2d');
@@ -2385,7 +2476,7 @@ const tarMat = (() => {
   tex.anisotropy = maxAniso;
   return new THREE.MeshStandardMaterial({ color: 0x3f4245, map: tex, roughness: 0.94, metalness: 0, side: THREE.DoubleSide });
 })();
-function tarmacStrip(i0, metres, halfW) {
+function tarmacStrip(i0, metres, halfW, mat) {
   // a street is flush with the ground it runs through. The surface is one level per
   // cross-section (the centre's ground height) and its edges ramp down onto the terrain,
   // so no lip stands above the tarmac and no trench is cut beside it.
@@ -2423,7 +2514,7 @@ function tarmacStrip(i0, metres, halfW) {
   geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
   geo.setIndex(idx);
   geo.computeVertexNormals();
-  const m = new THREE.Mesh(geo, tarMat);
+  const m = new THREE.Mesh(geo, mat || tarMat);
   m.receiveShadow = true;
   scene.add(m);
   return m;
@@ -2444,7 +2535,7 @@ function buildTown(frac, size) {
     let prev = null;
     for (let k = 0; k < 19; k++) {
       const along = -100 + k * 10.6 + (rand() - 0.5) * 1.7;
-      const side = sd * (19.0 + rand() * 3.0);
+      const side = sd * (16.0 + rand() * 2.4);
       const [x, z] = at(along, side);
       block(g, x, z, hd + (rand() - 0.5) * 0.10, S * (1.02 + rand() * 0.30), -sd);
       if (prev) {
@@ -2467,7 +2558,7 @@ function buildTown(frac, size) {
   for (const sd of [1, -1]) {
     for (let k = 0; k < 14; k++) {
       const along = -98 + k * 14.6 + (rand() - 0.5) * 3.2;
-      const side = sd * (30 + rand() * 11);
+      const side = sd * (26 + rand() * 9);
       const [x, z] = at(along, side);
       block(g, x, z, hd + (rand() - 0.5) * 0.45, S * (0.85 + rand() * 0.32), rand() < 0.5 ? 1 : -1);
     }
@@ -2489,24 +2580,24 @@ function buildTown(frac, size) {
   // market: two tight rows of stalls facing each other across a walking lane
   for (let k = 0; k < 14; k++) {
     const along = -34 + k * 5.7 + (rand() - 0.5) * 1.0;
-    const [x, z] = at(along, 12.6 + rand() * 0.8);
+    const [x, z] = at(along, 11.2 + rand() * 0.8);
     stall(g, x, z, hd + Math.PI / 2 + (rand() - 0.5) * 0.22, S);
   }
   for (let k = 0; k < 11; k++) {
     const along = -28 + k * 7.2 + (rand() - 0.5) * 1.5;
-    const [x, z] = at(along, 19.6 + rand() * 1.4);
+    const [x, z] = at(along, 18.0 + rand() * 1.4);
     stall(g, x, z, hd - Math.PI / 2 + (rand() - 0.5) * 0.22, S);
   }
   // shops with awnings facing the street on the other shoulder
   for (let k = 0; k < 9; k++) {
     const along = -46 + k * 11.6 + (rand() - 0.5) * 2.6;
-    const [x, z] = at(along, -(13.4 + rand() * 1.8));
+    const [x, z] = at(along, -(12.0 + rand() * 1.6));
     shop(g, x, z, hd + Math.PI + (rand() - 0.5) * 0.16, S * (0.9 + rand() * 0.22));
   }
   // the three big towns have a tarmac street through them; the north stays dirt
   {
     const paved = Math.abs(frac - 0.985) < 0.01 || Math.abs(frac - 0.62) < 0.01 || Math.abs(frac - 0.865) < 0.01;
-    if (paved) tarmacStrip(i, 150, 5.4);
+    tarmacStrip(i, 150, 5.4, paved ? tarMat : dirtStreetMat);
   }
   // petrol station out past the market
   {
@@ -2517,9 +2608,9 @@ function buildTown(frac, size) {
   for (let k = 0; k < 66; k++) {
     const r = rand();
     let along, side;
-    if (r < 0.58) { along = -36 + rand() * 84; side = 10.8 + rand() * 10.4; }
-    else if (r < 0.82) { along = -92 + rand() * 186; side = (rand() < 0.5 ? 1 : -1) * (9.4 + rand() * 2.2); }
-    else { along = -48 + rand() * 98; side = -(10.4 + rand() * 5.5); }
+    if (r < 0.58) { along = -36 + rand() * 84; side = 9.6 + rand() * 9.8; }
+    else if (r < 0.82) { along = -92 + rand() * 186; side = (rand() < 0.5 ? 1 : -1) * (8.6 + rand() * 2.0); }
+    else { along = -48 + rand() * 98; side = -(9.4 + rand() * 5.5); }
     const [x, z] = at(along, side);
     person(g, x, z, 0.95 + rand() * 0.16);
   }
@@ -2757,7 +2848,7 @@ const TRAFFIC = (() => {
     return g;
   }
   const cars = [];
-  const COUNT = 14;
+  const COUNT = 34;
   for (let i = 0; i < COUNT; i++) {
     const dir = i % 2 === 0 ? 1 : -1;
     const kind = rand() < 0.35 ? 1 : 0;
@@ -2852,7 +2943,7 @@ let __mapTick = 0;
 function updateMap(nowMs) {
   if (nowMs - __mapTick < 220) return;
   __mapTick = nowMs;
-  if (miniCv && miniCv.offsetParent !== null) drawMap(miniCv, state.x, state.z, 1400, false);
+  if (miniCv && miniCv.offsetParent !== null) drawMap(miniCv, state.x, state.z, 5200, false);
   if (mapOvl && mapOvl.classList.contains('on')) drawMap(bigCv, 0, 0, SIZE, true);
 }
 { const m = document.getElementById('mini'); if (m) m.addEventListener('click', () => { mapOvl.classList.add('on'); drawMap(bigCv, 0, 0, SIZE, true); }); }
@@ -2887,7 +2978,9 @@ function updateTraffic(dt) {
     // he is doing 150 and they are doing 40: a car in his line moves over rather than
     // stopping him dead. it eases out to the shoulder while he is close and comes back after.
     const dxT = state.x - c.x, dzT = state.z - c.z;
-    const near = (dxT * dxT + dzT * dzT) < 48 * 48;
+    const fwdX = Math.sin(state.heading), fwdZ = Math.cos(state.heading);
+    const aheadOfHim = (c.x - state.x) * fwdX + (c.z - state.z) * fwdZ > 0;
+    const near = aheadOfHim && (dxT * dxT + dzT * dzT) < 48 * 48;
     const want = near ? c.laneBase + (c.dir > 0 ? 3.4 : -3.4) : c.laneBase;
     const dl = want - c.lane;
     const step = Math.min(Math.abs(dl), 9 * dt) * (dl < 0 ? -1 : 1);
@@ -2896,6 +2989,9 @@ function updateTraffic(dt) {
     c.z = roadSamples[k].z + rz * c.lane;
     c.mesh.position.set(c.x, terrainH(c.x, c.z), c.z);
     c.mesh.rotation.y = hd + (c.dir < 0 ? Math.PI : 0);
+    // a car must never sit on the camera: hide it while it is within 7 m of the lens
+    const dcx = c.x - camera.position.x, dcz = c.z - camera.position.z;
+    c.mesh.visible = (dcx * dcx + dcz * dcz) > 49;
   }
 }
 
@@ -3620,10 +3716,10 @@ function step(dt) {
     const dm = Math.abs(state.speed) * dt;
     window.__dist = (window.__dist || 0) + dm;
     if (dm > 0 && game.fuel > 0) {
-      game.fuel = Math.max(0, game.fuel - dm * (100 / 9000) * (game.veh === 1 ? 1.15 : 1));
+      game.fuel = Math.max(0, game.fuel - dm * (100 / 45000) * (game.veh === 1 ? 1.15 : 1));
     }
   }
-  const lim = HALF - 80;
+  const lim = FHALF - 4000;
   state.x = clamp(state.x, -lim, lim);
   state.z = clamp(state.z, -lim, lim);
   for (let ri = 0; ri < ROCKS.length; ri++) {
@@ -3742,8 +3838,12 @@ function step(dt) {
   }
   dust.update(dt, { x: 0.8, z: 0.3 });
 
-  const back = 7.4 + Math.min(2.2, Math.abs(state.speed) * 0.045);   // close at rest, at most 2.2 m more at top speed
-  const height = 2.05 + Math.min(0.25, Math.abs(state.speed) * 0.005);
+  const spd = Math.abs(state.speed);
+  const back = 7.4 + Math.min(2.2, spd * 0.045);   // close at rest, at most 2.2 m more at top speed
+  // at 160 the camera used to ride 2 m off the ground and look down at the road, so a crest
+  // filled the frame with terrain and the truck disappeared under it. lift it and look further
+  // ahead as speed rises, the way a chase camera does.
+  const height = 2.45 + Math.min(0.85, spd * 0.016);
   const CY = parseFloat(__q.get('camyaw') || '0') * Math.PI / 180;
   const cyw = Math.cos(CY), syw = Math.sin(CY);
   const f2x = fwd.x * cyw - fwd.z * syw, f2z = fwd.x * syw + fwd.z * cyw;
@@ -3752,7 +3852,7 @@ function step(dt) {
     gy + height,
     state.z - f2z * back + rightV.z * 1.5
   );
-  desired.y = Math.max(desired.y, terrainH(desired.x, desired.z) + 1.7);
+  desired.y = Math.max(desired.y, terrainH(desired.x, desired.z) + 2.3);
   // keep the camera out of buildings and boulders: pull it in front of whatever blocks the view
   if (!window.__camBlk || performance.now() - window.__camBlk > 260) {
     window.__camBlk = performance.now();
@@ -3762,7 +3862,20 @@ function step(dt) {
     if (len > 0.01) {
       const rc2 = new THREE.Raycaster(org, seg.clone().normalize(), 0, len);
       const inT2 = (o) => { let p = o; while (p) { if (p === truck) return true; p = p.parent; } return false; };
-      const cand = scene.children.filter(o => o.type !== 'Points' && (!o.isInstancedMesh || o.userData.solid));
+      // only real obstacles may pull the camera in. the ground is a scene child too, and on a
+      // crest the ray from the truck to the camera passes through it, which pinned the camera
+      // flat on the ground at speed and filled the frame with terrain.
+      const cand = scene.children.filter(o => {
+        if (o.type === 'Points') return false;
+        if (o.isInstancedMesh && !o.userData.solid) return false;
+        if (o.name === 'ground' || o.name === 'farGround' || o.name === 'sky') return false;
+        if (o.geometry) {
+          if (!o.geometry.boundingSphere) o.geometry.computeBoundingSphere();
+          const bs = o.geometry.boundingSphere;
+          if (bs && bs.radius > 200) return false;
+        }
+        return true;
+      });
       const hs2 = rc2.intersectObjects(cand, true).filter(h => !inT2(h.object) && h.object.type !== 'Points');
       window.__camHit = hs2.length ? Math.max(2.4, hs2[0].distance - 0.7) : 0;
     }
@@ -3774,7 +3887,10 @@ function step(dt) {
   }
   if (!window.__camInit) { window.__camInit = 1; camPos.copy(desired); camLook.set(state.x + fwd.x * 6.0, gy + 1.15, state.z + fwd.z * 6.0); }
   camPos.copy(desired);
-  camLook.lerp(new THREE.Vector3(state.x + f2x * 6.0, gy + 1.30 + Math.abs(state.speed) * 0.02, state.z + f2z * 6.0), Math.min(1, dt * 6));
+  // look ahead down the road at speed instead of at the tarmac under the bumper
+  const lookAhead = 6.0 + spd * 0.30;
+  const lookY = gy + 1.55 + Math.min(1.2, spd * 0.028);
+  camLook.lerp(new THREE.Vector3(state.x + f2x * lookAhead, lookY, state.z + f2z * lookAhead), Math.min(1, dt * 9));
   camera.position.copy(camPos);
   camera.lookAt(camLook);
   if (window.__dbg) {
@@ -4034,6 +4150,8 @@ window.__front = true;
   });
 }
 
+// the front screen's standing driver belongs to the front screen only
+window.__hideDriver = () => { if (window.__driver) window.__driver.visible = false; };
 // debug: drive the sim and the renderer on demand (headless test harness)
 window.__step = (n) => { for (let i = 0; i < (n || 1); i++) step(1 / 60); };
 window.__wheel = (dt) => updateWheel(dt || 1 / 60);
