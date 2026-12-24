@@ -36,6 +36,11 @@
   .touch{position:absolute;bottom:calc(env(safe-area-inset-bottom) + 10px);display:flex;gap:10px;pointer-events:auto}
   .touch.right{right:16px}
   .touch.left{left:96px}
+  #wheel{position:absolute;left:10px;bottom:calc(env(safe-area-inset-bottom) + 4px);width:138px;height:138px;
+    display:flex;align-items:center;justify-content:center;touch-action:none;pointer-events:auto;z-index:6;
+    filter:drop-shadow(0 10px 22px rgba(0,0,0,.55))}
+  #wheel .rim{width:120px;height:120px;will-change:transform}
+  #wheel.on .rim{filter:brightness(1.15)}
   .btn{width:62px;height:62px;border-radius:50%;border:1px solid var(--line);background:var(--panel);
     backdrop-filter:blur(8px);color:var(--ink);font-size:22px;display:flex;align-items:center;justify-content:center;
     user-select:none;touch-action:none;transition:transform .08s,background .12s}
@@ -164,7 +169,7 @@
   </div>
   <div id="toast"></div>
   <div id="gearNum">1</div>
-  <div class="hint" id="hint">السواقة بالأسهم أو باللمس — الطريق قدامك</div>
+  <div class="hint" id="hint">لف الطارة يمين أو يسار — الطريق قدامك</div>
   <div class="touch right">
     <div class="btn wide" data-k="gas">بنزين</div>
     <div class="btn wide" data-k="brake">فرملة</div>
@@ -174,9 +179,19 @@
       <button id="dn" class="btn sh">▼</button>
     </div>
   </div>
-  <div class="touch left">
-    <div class="btn" data-k="right">▶</div>
-    <div class="btn" data-k="left">◀</div>
+  <div id="wheel">
+    <div class="rim">
+      <svg viewBox="0 0 120 120" width="120" height="120" aria-hidden="true">
+        <circle cx="60" cy="60" r="52" fill="none" stroke="rgba(240,196,120,.55)" stroke-width="9"/>
+        <circle cx="60" cy="60" r="52" fill="none" stroke="rgba(0,0,0,.35)" stroke-width="2"/>
+        <g stroke="rgba(232,214,190,.40)" stroke-width="7" stroke-linecap="round">
+          <line x1="60" y1="60" x2="60" y2="16"/>
+          <line x1="60" y1="60" x2="22" y2="81"/>
+          <line x1="60" y1="60" x2="98" y2="81"/>
+        </g>
+        <circle cx="60" cy="60" r="15" fill="rgba(28,22,17,.95)" stroke="rgba(240,196,120,.5)" stroke-width="2"/>
+      </svg>
+    </div>
   </div>
 </div>
 <div id="board" class="ovl">

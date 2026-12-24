@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { TRUCK_B64 } from './truckdata.js';
 import { TERRAIN, FAR } from './data.js';
 
@@ -1230,7 +1231,7 @@ function scatter(geo, mat, count, minRoad, sMin, sMax, cast, skipCanyon) {
     pos.setXYZ(i, pos.getX(i) * f, pos.getY(i) * f, pos.getZ(i) * f);
   }
   shrubGeo.computeVertexNormals();
-  scatter(shrubGeo, new THREE.MeshStandardMaterial({ color: 0x5d6040, roughness: 0.95, flatShading: true }), 1100, 5.5, 0.6, 2.0, true, true);
+  scatter(shrubGeo, new THREE.MeshStandardMaterial({ color: 0x5d6040, roughness: 0.95, flatShading: true }), 620, 5.5, 0.6, 2.0, true, true);
   scatter(new THREE.DodecahedronGeometry(1, 0), new THREE.MeshStandardMaterial({ color: 0x776555, roughness: 0.93, flatShading: true }), 420, 9.0, 0.2, 0.9, true, true);
 }
 // basalt rubble: broken lava and scree along the Tibesti stretch of the track.
@@ -2366,6 +2367,7 @@ function buildTown(frac, size) {
   }
   scene.add(g);
   window.__towns = (window.__towns || []).concat([[Math.round(a.x), Math.round(a.z)]]);
+  g.userData.c = { x: a.x, z: a.z };
   (window.__townGroups = window.__townGroups || []).push(g);
   return g;
 }
@@ -2409,6 +2411,40 @@ const SOLIDS = (() => {
   window.__solids = { cells, kk, CELL, nBox, nTree };
   return window.__solids;
 })();
+
+// static town geometry merged by material: ~3.7k draw calls was the stutter
+{
+  let before = 0, after = 0;
+  (window.__townGroups || []).forEach(g => {
+    const meshes = [];
+    g.traverse(o => { if (o.isMesh) meshes.push(o); });
+    before += meshes.length;
+    if (!meshes.length) return;
+    g.updateMatrixWorld(true);
+    const byMat = new Map();
+    meshes.forEach(o => {
+      const m = Array.isArray(o.material) ? o.material[0] : o.material;
+      if (!m) return;
+      let arr = byMat.get(m); if (!arr) byMat.set(m, arr = []);
+      const gg = o.geometry.clone();
+      gg.applyMatrix4(o.matrixWorld);
+      arr.push(gg);
+    });
+    const merged = new THREE.Group();
+    byMat.forEach((geos, mat) => {
+      let geo = null;
+      try { geo = geos.length === 1 ? geos[0] : mergeGeometries(geos, false); } catch (e) { geo = null; }
+      if (!geo) { geos.forEach(gg => { const m2 = new THREE.Mesh(gg, mat); m2.castShadow = true; m2.receiveShadow = true; merged.add(m2); }); return; }
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.castShadow = true; mesh.receiveShadow = true;
+      merged.add(mesh);
+    });
+    g.clear();
+    g.add(merged);
+    after += merged.children.length;
+  });
+  window.__townDraws = { before: before, after: after };
+}
 
 function solidHit(px, pz, rad) {
   const CELL = SOLIDS.CELL;
@@ -2465,6 +2501,28 @@ const TRAFFIC = (() => {
       const m = new THREE.Mesh(wheelGeo, tyre); m.rotation.z = Math.PI / 2; m.position.set(q[0], 0.34, q[1]); g.add(m);
     });
     g.traverse(o => { o.frustumCulled = true; });
+    // one mesh per material instead of eight parts
+    {
+      const parts = [];
+      g.traverse(o => { if (o.isMesh) parts.push(o); });
+      g.updateMatrixWorld(true);
+      const byMat = new Map();
+      parts.forEach(o => {
+        const m = Array.isArray(o.material) ? o.material[0] : o.material;
+        let arr = byMat.get(m); if (!arr) byMat.set(m, arr = []);
+        const gg = o.geometry.clone(); gg.applyMatrix4(o.matrix);
+        arr.push(gg);
+      });
+      g.clear();
+      byMat.forEach((geos, mat) => {
+        let geo = null;
+        try { geo = geos.length === 1 ? geos[0] : mergeGeometries(geos, false); } catch (e) { geo = null; }
+        if (!geo) { geos.forEach(gg => g.add(new THREE.Mesh(gg, mat))); return; }
+        const mesh = new THREE.Mesh(geo, mat);
+        mesh.castShadow = false; mesh.receiveShadow = true;
+        g.add(mesh);
+      });
+    }
     scene.add(g);
     return g;
   }
@@ -2486,6 +2544,18 @@ const TRAFFIC = (() => {
   window.__traffic = T;
   return T;
 })();
+
+let __townTick = 0;
+function updateTownVisibility(nowMs) {
+  if (nowMs - __townTick < 400) return;
+  __townTick = nowMs;
+  const gs = window.__townGroups || [];
+  for (let i = 0; i < gs.length; i++) {
+    const g = gs[i], c = g.userData.c;
+    if (!c) continue;
+    g.visible = Math.hypot(c.x - state.x, c.z - state.z) < 900;
+  }
+}
 
 function updateTraffic(dt) {
   const cars = TRAFFIC.cars, N = TRAFFIC.N, seg = TRAFFIC.seg;
@@ -2688,6 +2758,49 @@ document.querySelectorAll('.btn').forEach(el => {
   el.addEventListener('pointerup', off);
   el.addEventListener('pointercancel', off);
 });
+
+// ---- steering wheel: drag it, the further you turn the harder the truck steers
+let wheelRot = 0, wheelDrag = null, steerAxis = null;
+const wheelEl = document.getElementById('wheel');
+const wheelRim = wheelEl ? wheelEl.querySelector('.rim') : null;
+const WHEEL_MAX = 0.96;           // ~55 degrees each way, a real steering lock
+function wheelPaint() { if (wheelRim) wheelRim.style.transform = 'rotate(' + (wheelRot * 180 / Math.PI).toFixed(1) + 'deg)'; }
+if (wheelEl) {
+  const mid = () => { const r = wheelEl.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; };
+  wheelEl.addEventListener('pointerdown', e => {
+    e.preventDefault();
+    try { wheelEl.setPointerCapture(e.pointerId); } catch (err) {}
+    const c = mid();
+    wheelDrag = { id: e.pointerId, a0: Math.atan2(e.clientY - c.y, e.clientX - c.x), r0: wheelRot };
+    wheelEl.classList.add('on');
+  });
+  wheelEl.addEventListener('pointermove', e => {
+    if (!wheelDrag || e.pointerId !== wheelDrag.id) return;
+    const c = mid();
+    let d = Math.atan2(e.clientY - c.y, e.clientX - c.x) - wheelDrag.a0;
+    d = Math.atan2(Math.sin(d), Math.cos(d));
+    wheelRot = Math.max(-WHEEL_MAX, Math.min(WHEEL_MAX, wheelDrag.r0 + d));
+    wheelPaint();
+  });
+  const wheelEnd = e => {
+    if (!wheelDrag || (e && e.pointerId !== wheelDrag.id)) return;
+    wheelDrag = null;
+    wheelEl.classList.remove('on');
+  };
+  wheelEl.addEventListener('pointerup', wheelEnd);
+  wheelEl.addEventListener('pointercancel', wheelEnd);
+  wheelEl.addEventListener('pointerleave', wheelEnd);
+}
+function updateWheel(dt) {
+  if (!wheelDrag) {
+    wheelRot += (0 - wheelRot) * Math.min(1, dt * 7);
+    if (Math.abs(wheelRot) < 0.004) wheelRot = 0;
+    wheelPaint();
+  }
+  // clockwise (positive) = right = negative steer, matching the arrow keys
+  steerAxis = wheelRot === 0 ? null : Math.max(-1, Math.min(1, -wheelRot / WHEEL_MAX));
+  window.__steerAxis = steerAxis;
+}
 
 // ============================================================ state
 const state = { x: 0, z: 0, heading: 0, speed: 0, steer: 0, pitch: 0, roll: 0, wheelSpin: 0 };
@@ -3119,9 +3232,9 @@ addEventListener('keydown', e => { if (e.key === 'r' || e.key === 'R') setGear(s
 function step(dt) {
   const t = clock.elapsedTime;
 
-  const steerIn = (keys.left ? 1 : 0) - (keys.right ? 1 : 0);
+  const steerIn = (steerAxis !== null) ? steerAxis : ((keys.left ? 1 : 0) - (keys.right ? 1 : 0));
   const MAXSPD = 56 * (1 + 0.05 * game.eng) * (game.veh === 1 ? 0.92 : 1);
-  const ACC = 9.8 * (1 + 0.06 * game.eng) * (game.veh === 1 ? 0.88 : 1);
+  const ACC = 17.5 * (1 + 0.06 * game.eng) * (game.veh === 1 ? 0.88 : 1);
   const GMAX = [0, 15, 27, 40, 56];
   const manual = game.box === 'manual';
   const capNow = manual ? Math.min(MAXSPD, (GMAX[state.gn] || 56) * (1 + 0.05 * game.eng)) : MAXSPD;
@@ -3145,7 +3258,7 @@ function step(dt) {
   state.speed = clamp(state.speed, -9, MAXSPD);
 
   state.steer += (steerIn - state.steer) * Math.min(1, dt * 7);
-  const steerRate = 0.9 * Math.min(1, Math.abs(state.speed) / 6) * (1 - Math.min(0.55, Math.abs(state.speed) / MAXSPD * 0.55));
+  const steerRate = 1.55 * Math.min(1, Math.abs(state.speed) / 4.5) * (1 - Math.min(0.58, Math.abs(state.speed) / MAXSPD * 0.58));
   state.heading += state.steer * steerRate * dt * Math.sign(state.speed || 1);
 
   state.x += fwd.x * state.speed * dt;
@@ -3224,12 +3337,6 @@ function step(dt) {
   updateGame(dt);
 
   let gy = terrainH(state.x, state.z);
-  if (!window.__simN) {
-    const rc = new THREE.Raycaster(new THREE.Vector3(state.x, gy + 30, state.z), new THREE.Vector3(0, -1, 0), 0, 60);
-    const inT = (o) => { let p = o; while (p) { if (p === truck) return true; p = p.parent; } return false; };
-    const hs = rc.intersectObjects(scene.children, true).filter(h => !inT(h.object));
-    if (hs.length) gy = Math.max(gy, hs[0].point.y);
-  }
   truck.position.set(state.x, gy, state.z);
   truck.rotation.y = state.heading + Math.PI;   // GLB faces -Z, travel is +fwd
 
@@ -3388,6 +3495,8 @@ function frame() {
       }
     }
   }
+  updateTownVisibility(performance.now());
+  updateWheel(window.__simN ? window.__simN / 60 : dt);
   updateTraffic(window.__simN ? window.__simN / 60 : dt);
   if (window.__simN) { for (let k = 0; k < window.__simN; k++) step(1 / 60); }
   else step(dt);
@@ -3512,6 +3621,7 @@ if (__q.has('rec')) {
 }
 // debug: drive the sim and the renderer on demand (headless test harness)
 window.__step = (n) => { for (let i = 0; i < (n || 1); i++) step(1 / 60); };
+window.__prof = (n) => { n = n || 40; let ts = 0, tr = 0; for (let i = 0; i < n; i++) { const a = performance.now(); step(1 / 60); const b = performance.now(); renderer.render(scene, camera); const c2 = performance.now(); ts += b - a; tr += c2 - b; } return { step: +(ts / n).toFixed(2), render: +(tr / n).toFixed(2), calls: renderer.info.render.calls, tris: renderer.info.render.triangles }; };
 window.__keys = keys;
 window.__gas = (on) => { keys.gas = !!on; return keys.gas; };
 window.__trafficStep = (dt) => updateTraffic(dt || 0);
