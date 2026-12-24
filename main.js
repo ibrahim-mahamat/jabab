@@ -2908,9 +2908,14 @@ const camPos = new THREE.Vector3(), camLook = new THREE.Vector3();
   camera.lookAt(camLook);
   if (window.__front) {
     const tt = performance.now() / 1000;
-    const a = state.heading + 0.9 + Math.sin(tt * 0.16) * 0.7;
-    camera.position.set(state.x + Math.sin(a) * 8.4, gy + 2.45, state.z + Math.cos(a) * 8.4);
-    camera.lookAt(state.x, gy + 1.05, state.z);
+    const a = state.heading + 1.15 + Math.sin(tt * 0.16) * 0.55;
+    const cx = state.x + Math.sin(a) * 8.6, cz = state.z + Math.cos(a) * 8.6;
+    camera.position.set(cx, gy + 2.25, cz);
+    // look past the truck so it sits in the right third, clear of the title
+    const dx = state.x - cx, dz = state.z - cz;
+    const dl = Math.hypot(dx, dz) || 1;
+    const rgt = new THREE.Vector3(-dz / dl, 0, dx / dl);
+    camera.lookAt(state.x + rgt.x * 4.6, gy + 1.15, state.z + rgt.z * 4.6);
   }
   if (window.__dbg) {
     const v = truck.position.clone(); v.y += 1.0; v.project(camera);
@@ -3720,20 +3725,39 @@ if (__q.has('rec')) {
   }, 1500);
 }
 // ============================================================ front screen
+function frontDriver(x, z, yaw) {
+  const g = new THREE.Group();
+  const skin = new THREE.MeshStandardMaterial({ color: 0x6f4c34, roughness: 0.92 });
+  const shirt = new THREE.MeshStandardMaterial({ color: 0xd9d1c2, roughness: 0.96 });
+  const trous = new THREE.MeshStandardMaterial({ color: 0x2c3542, roughness: 0.95 });
+  const shoe = new THREE.MeshStandardMaterial({ color: 0x1a1512, roughness: 1 });
+  const add = (geo, mat, px, py, pz, rx) => { const m = new THREE.Mesh(geo, mat); m.position.set(px, py, pz); if (rx) m.rotation.x = rx; m.castShadow = true; g.add(m); return m; };
+  add(new THREE.SphereGeometry(0.115, 14, 12), skin, 0, 1.615, 0);
+  add(new THREE.BoxGeometry(0.40, 0.56, 0.24), shirt, 0, 1.24, 0);
+  add(new THREE.BoxGeometry(0.34, 0.17, 0.23), trous, 0, 0.94, 0);
+  add(new THREE.BoxGeometry(0.145, 0.86, 0.17), trous, -0.10, 0.47, 0);
+  add(new THREE.BoxGeometry(0.145, 0.86, 0.17), trous, 0.10, 0.47, 0);
+  add(new THREE.BoxGeometry(0.15, 0.09, 0.27), shoe, -0.10, 0.045, 0.04);
+  add(new THREE.BoxGeometry(0.15, 0.09, 0.27), shoe, 0.10, 0.045, 0.04);
+  add(new THREE.BoxGeometry(0.105, 0.50, 0.125), shirt, -0.255, 1.20, 0, 0.08);
+  add(new THREE.BoxGeometry(0.105, 0.50, 0.125), shirt, 0.255, 1.20, 0, -0.08);
+  add(new THREE.BoxGeometry(0.09, 0.24, 0.10), skin, -0.255, 0.86, 0.02);
+  add(new THREE.BoxGeometry(0.09, 0.24, 0.10), skin, 0.255, 0.86, 0.02);
+  g.position.set(x, terrainH(x, z), z);
+  g.rotation.y = yaw;
+  return g;
+}
+
 window.__front = true;
 {
   const g = new THREE.Group();
   scene.add(g);
-  let drv = null;
-  const probe = [[12, 12], [22, -8], [-16, 18], [30, 4], [-24, -20]];
-  for (let i = 0; i < probe.length && !drv; i++) {
-    drv = person(g, state.x + probe[i][0], state.z + probe[i][1], 1.0);
-    if (!drv) continue;
-    const fx = Math.sin(state.heading), fz = Math.cos(state.heading);
-    const rx = Math.cos(state.heading), rz = -Math.sin(state.heading);
-    const px = state.x + rx * 2.3 + fx * 0.6, pz = state.z + rz * 2.3 + fz * 0.6;
-    drv.position.set(px, terrainH(px, pz), pz);
-    drv.rotation.y = state.heading + Math.PI * 0.55;
+  {
+    // stand him on the side the front camera looks from, at the driver's door
+    const a0 = state.heading + 1.15;
+    const px = state.x + Math.sin(a0) * 2.25, pz = state.z + Math.cos(a0) * 2.25;
+    const drv = frontDriver(px, pz, a0 + Math.PI * 0.55);
+    g.add(drv);
     window.__driver = drv;
   }
 
