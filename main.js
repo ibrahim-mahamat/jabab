@@ -2755,7 +2755,8 @@ const game = {
   vehOwned: Number(_saved.vehOwned) || 0,
   job: (_saved.job && typeof _saved.job === 'object' && _saved.job.to != null) ? _saved.job : null,
   offers: null, inTown: false, late: false, tick: 0,
-  box: (_saved.box === 'manual' ? 'manual' : 'auto'), fpsCap: (Number(_saved.fpsCap) === 45 ? 45 : 60)
+  box: (_saved.box === 'manual' ? 'manual' : 'auto'),
+  fpsCap: ([60, 90, 120].indexOf(Number(_saved.fpsCap)) >= 0 ? Number(_saved.fpsCap) : 120)
 };
 function persist() {
   try {
@@ -3105,7 +3106,7 @@ function renderSettings() {
   const f = document.getElementById('sFps');
   if (f) {
     f.innerHTML = '';
-    [[45, 45], [60, 60]].forEach(([label, val]) => {
+    [[120, 120], [90, 90], [60, 60]].forEach(([label, val]) => {
       f.appendChild(gbtn(String(label), game.fpsCap === val, false, () => { game.fpsCap = val; persist(); renderSettings(); }));
     });
   }
@@ -3364,15 +3365,20 @@ function step(dt) {
   if (window.__applyCam) window.__applyCam();
 }
 
-let __lastDraw = 0;
+let __lastDraw = 0, __fpsT = 0, __fpsN = 0;
 function frame() {
   if (window.__stripMode) return;
   clock.getDelta();
   {
-    const iv = 1000 / (game.fpsCap === 45 ? 45 : 60);
+    const iv = 1000 / (game.fpsCap || 120);
     const nowMs = performance.now();
-    if (!window.__cine && !window.__dump && nowMs - __lastDraw < iv * 0.92) { requestAnimationFrame(frame); return; }
+    if (!window.__cine && !window.__dump && nowMs - __lastDraw < iv - 2) { requestAnimationFrame(frame); return; }
     __lastDraw = nowMs;
+    __fpsN++;
+    if (nowMs - __fpsT > 500) { window.__fpsNow = Math.round(__fpsN * 1000 / (nowMs - __fpsT)); __fpsN = 0; __fpsT = nowMs;
+      const sn = document.getElementById('sNow');
+      if (sn && window.__settingsOpen) sn.textContent = window.__fpsNow + ' فريم/ث';
+    }
   }
   let dt;
   if (window.__cine) { dt = window.__cineDt; }
@@ -3521,6 +3527,8 @@ if (__q.has('rec')) {
 }
 // debug: drive the sim and the renderer on demand (headless test harness)
 window.__step = (n) => { for (let i = 0; i < (n || 1); i++) step(1 / 60); };
+window.__keys = keys;
+window.__gas = (on) => { keys.gas = !!on; return keys.gas; };
 window.__trafficStep = (dt) => updateTraffic(dt || 0);
 window.__pick = (nx, ny) => {
   const rc = new THREE.Raycaster();
