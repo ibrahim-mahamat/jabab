@@ -2566,7 +2566,7 @@ state.gear = 1;   // 1 = D, -1 = R
   state.heading = Math.atan2(b.x - a.x, b.z - a.z);
 }
 truck.position.set(state.x, terrainH(state.x, state.z), state.z);
-truck.rotation.y = state.heading;
+truck.rotation.y = state.heading + Math.PI;   // GLB faces -Z, travel is +fwd
 
 const clock = new THREE.Clock();
 const camPos = new THREE.Vector3(), camLook = new THREE.Vector3();
@@ -2760,7 +2760,7 @@ const ARRIVE_R = parseFloat(_q2.get('arr')) || 150;
     const q = roadSamples[i2];
     state.heading = Math.atan2(q.x - p.x, q.z - p.z);
     truck.position.set(state.x, terrainH(state.x, state.z), state.z);
-    truck.rotation.y = state.heading;
+    truck.rotation.y = state.heading + Math.PI;   // GLB faces -Z, travel is +fwd
     let best = 0, bd = 1e18;
     for (let i3 = 0; i3 < TOWNS.length; i3++) { const dd = Math.abs(TOWNS[i3].f - gf); if (dd < bd) { bd = dd; best = i3; } }
     game.idx = Math.min(best, TOWNS.length - 2);
@@ -3021,7 +3021,7 @@ function step(dt) {
     if (hs.length) gy = Math.max(gy, hs[0].point.y);
   }
   truck.position.set(state.x, gy, state.z);
-  truck.rotation.y = state.heading;
+  truck.rotation.y = state.heading + Math.PI;   // GLB faces -Z, travel is +fwd
 
   const hF = terrainH(state.x + fwd.x * 1.55, state.z + fwd.z * 1.55);
   const hB = terrainH(state.x - fwd.x * 1.60, state.z - fwd.z * 1.60);
@@ -3064,14 +3064,14 @@ function step(dt) {
   const cyw = Math.cos(CY), syw = Math.sin(CY);
   const f2x = fwd.x * cyw - fwd.z * syw, f2z = fwd.x * syw + fwd.z * cyw;
   const desired = new THREE.Vector3(
-    state.x + f2x * back + rightV.x * 1.5,
+    state.x - f2x * back + rightV.x * 1.5,
     gy + height,
-    state.z + f2z * back + rightV.z * 1.5
+    state.z - f2z * back + rightV.z * 1.5
   );
   desired.y = Math.max(desired.y, terrainH(desired.x, desired.z) + 1.7);
-  if (!window.__camInit) { window.__camInit = 1; camPos.copy(desired); camLook.set(state.x - fwd.x * 1.5, gy + 1.15, state.z - fwd.z * 1.5); }
+  if (!window.__camInit) { window.__camInit = 1; camPos.copy(desired); camLook.set(state.x + fwd.x * 6.0, gy + 1.15, state.z + fwd.z * 6.0); }
   camPos.lerp(desired, Math.min(1, dt * 4.5));
-  camLook.lerp(new THREE.Vector3(state.x - f2x * 2.0, gy + 1.30 + Math.abs(state.speed) * 0.02, state.z - f2z * 2.0), Math.min(1, dt * 6));
+  camLook.lerp(new THREE.Vector3(state.x + f2x * 6.0, gy + 1.30 + Math.abs(state.speed) * 0.02, state.z + f2z * 6.0), Math.min(1, dt * 6));
   camera.position.copy(camPos);
   camera.lookAt(camLook);
   if (!window.__fr || performance.now() - window.__fr > 1500) {
