@@ -3058,8 +3058,8 @@ function step(dt) {
   }
   dust.update(dt, { x: 0.8, z: 0.3 });
 
-  const back = 8.4 + Math.abs(state.speed) * 0.05;
-  const height = 1.62 + Math.abs(state.speed) * 0.009;
+  const back = 7.4 + Math.min(2.2, Math.abs(state.speed) * 0.045);   // close at rest, at most 2.2 m more at top speed
+  const height = 2.05 + Math.min(0.25, Math.abs(state.speed) * 0.005);
   const CY = parseFloat(__q.get('camyaw') || '0') * Math.PI / 180;
   const cyw = Math.cos(CY), syw = Math.sin(CY);
   const f2x = fwd.x * cyw - fwd.z * syw, f2z = fwd.x * syw + fwd.z * cyw;
@@ -3069,8 +3069,27 @@ function step(dt) {
     state.z - f2z * back + rightV.z * 1.5
   );
   desired.y = Math.max(desired.y, terrainH(desired.x, desired.z) + 1.7);
+  // keep the camera out of buildings and boulders: pull it in front of whatever blocks the view
+  if (!window.__camBlk || performance.now() - window.__camBlk > 260) {
+    window.__camBlk = performance.now();
+    const org = new THREE.Vector3(state.x, gy + 1.55, state.z);
+    const seg = desired.clone().sub(org);
+    const len = seg.length();
+    if (len > 0.01) {
+      const rc2 = new THREE.Raycaster(org, seg.clone().normalize(), 0, len);
+      const inT2 = (o) => { let p = o; while (p) { if (p === truck) return true; p = p.parent; } return false; };
+      const cand = scene.children.filter(o => !o.isInstancedMesh && o.type !== 'Points');
+      const hs2 = rc2.intersectObjects(cand, true).filter(h => !inT2(h.object) && !h.object.isInstancedMesh && h.object.type !== 'Points');
+      window.__camHit = hs2.length ? Math.max(2.4, hs2[0].distance - 0.7) : 0;
+    }
+  }
+  if (window.__camHit) {
+    const seg2 = desired.clone().sub(new THREE.Vector3(state.x, gy + 1.55, state.z));
+    const L2 = seg2.length();
+    if (window.__camHit < L2) desired.copy(new THREE.Vector3(state.x, gy + 1.55, state.z)).add(seg2.multiplyScalar(window.__camHit / L2));
+  }
   if (!window.__camInit) { window.__camInit = 1; camPos.copy(desired); camLook.set(state.x + fwd.x * 6.0, gy + 1.15, state.z + fwd.z * 6.0); }
-  camPos.lerp(desired, Math.min(1, dt * 4.5));
+  camPos.copy(desired);
   camLook.lerp(new THREE.Vector3(state.x + f2x * 6.0, gy + 1.30 + Math.abs(state.speed) * 0.02, state.z + f2z * 6.0), Math.min(1, dt * 6));
   camera.position.copy(camPos);
   camera.lookAt(camLook);
