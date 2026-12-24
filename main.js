@@ -2091,6 +2091,7 @@ function stall(g, x, z, rot, S) {
   const y0 = terrainH(x, z);
   const s = new THREE.Group();
   s.position.set(x, y0, z);
+  s.name = 'stall';
   s.rotation.y = rot;
   const w = 2.6 * S, d = 1.9 * S, ph = 2.25 * S;
   const px = [-w / 2, w / 2], pz = [-d / 2, d / 2];
@@ -2127,6 +2128,7 @@ function petrolStation(g, x, z, rot) {
   const y0 = terrainH(x, z);
   const p = new THREE.Group();
   p.position.set(x, y0, z);
+  p.name = 'petrol';
   p.rotation.y = rot;
   const pad = box(16, 0.18, 11, new THREE.MeshStandardMaterial({ color: 0x6f6a62, roughness: 0.95 }), 0, 0.09, 0);
   p.add(pad);
@@ -2197,6 +2199,7 @@ function mosque(g, x, z, rot, S) {
   const y0 = terrainH(x, z);
   const m = new THREE.Group();
   m.position.set(x, y0, z);
+  m.name = 'minaret';
   m.rotation.y = rot;
   const W = 7.4 * S, D = 6.2 * S, H = 3.4 * S;
   m.add(box(W, H, D, mudMat, 0, H / 2, 0));
@@ -2232,6 +2235,7 @@ function shop(g, x, z, rot, S) {
   const y0 = terrainH(x, z);
   const sh = new THREE.Group();
   sh.position.set(x, y0, z);
+  sh.name = 'shop';
   sh.rotation.y = rot;
   const W = 5.2 * S, D = 4.0 * S, H = 2.9 * S;
   sh.add(box(W, H, D, mudMat2, 0, H / 2, 0));
@@ -2258,6 +2262,7 @@ function block(g, x, z, rot, S, facing) {
   const y0 = terrainH(x, z);
   const b = new THREE.Group();
   b.position.set(x, y0, z);
+  b.name = 'block';
   b.rotation.y = rot;
   const W = (5.6 + rand() * 3.6) * S, D = (5.0 + rand() * 3.0) * S, H = (2.5 + rand() * 1.8) * S;
   const dark = openMat;
@@ -2439,7 +2444,7 @@ function buildTown(frac, size) {
     let prev = null;
     for (let k = 0; k < 19; k++) {
       const along = -100 + k * 10.6 + (rand() - 0.5) * 1.7;
-      const side = sd * (12.4 + rand() * 2.4);
+      const side = sd * (19.0 + rand() * 3.0);
       const [x, z] = at(along, side);
       block(g, x, z, hd + (rand() - 0.5) * 0.10, S * (1.02 + rand() * 0.30), -sd);
       if (prev) {
@@ -2462,7 +2467,7 @@ function buildTown(frac, size) {
   for (const sd of [1, -1]) {
     for (let k = 0; k < 14; k++) {
       const along = -98 + k * 14.6 + (rand() - 0.5) * 3.2;
-      const side = sd * (24 + rand() * 11);
+      const side = sd * (30 + rand() * 11);
       const [x, z] = at(along, side);
       block(g, x, z, hd + (rand() - 0.5) * 0.45, S * (0.85 + rand() * 0.32), rand() < 0.5 ? 1 : -1);
     }
@@ -2484,18 +2489,18 @@ function buildTown(frac, size) {
   // market: two tight rows of stalls facing each other across a walking lane
   for (let k = 0; k < 14; k++) {
     const along = -34 + k * 5.7 + (rand() - 0.5) * 1.0;
-    const [x, z] = at(along, 9.7 + rand() * 0.7);
+    const [x, z] = at(along, 12.6 + rand() * 0.8);
     stall(g, x, z, hd + Math.PI / 2 + (rand() - 0.5) * 0.22, S);
   }
   for (let k = 0; k < 11; k++) {
     const along = -28 + k * 7.2 + (rand() - 0.5) * 1.5;
-    const [x, z] = at(along, 16.4 + rand() * 1.4);
+    const [x, z] = at(along, 19.6 + rand() * 1.4);
     stall(g, x, z, hd - Math.PI / 2 + (rand() - 0.5) * 0.22, S);
   }
   // shops with awnings facing the street on the other shoulder
   for (let k = 0; k < 9; k++) {
     const along = -46 + k * 11.6 + (rand() - 0.5) * 2.6;
-    const [x, z] = at(along, -(10.6 + rand() * 1.8));
+    const [x, z] = at(along, -(13.4 + rand() * 1.8));
     shop(g, x, z, hd + Math.PI + (rand() - 0.5) * 0.16, S * (0.9 + rand() * 0.22));
   }
   // the three big towns have a tarmac street through them; the north stays dirt
@@ -2505,16 +2510,16 @@ function buildTown(frac, size) {
   }
   // petrol station out past the market
   {
-    const [x, z] = at(64, -19);
+    const [x, z] = at(64, -25);
     petrolStation(g, x, z, hd + Math.PI / 2);
   }
   // people: packed in the market lane, along the shoulders, by the shops. none in the lane itself
   for (let k = 0; k < 66; k++) {
     const r = rand();
     let along, side;
-    if (r < 0.58) { along = -36 + rand() * 84; side = 8.2 + rand() * 9.4; }
-    else if (r < 0.82) { along = -92 + rand() * 186; side = (rand() < 0.5 ? 1 : -1) * (7.4 + rand() * 1.6); }
-    else { along = -48 + rand() * 98; side = -(8.2 + rand() * 5.5); }
+    if (r < 0.58) { along = -36 + rand() * 84; side = 10.8 + rand() * 10.4; }
+    else if (r < 0.82) { along = -92 + rand() * 186; side = (rand() < 0.5 ? 1 : -1) * (9.4 + rand() * 2.2); }
+    else { along = -48 + rand() * 98; side = -(10.4 + rand() * 5.5); }
     const [x, z] = at(along, side);
     person(g, x, z, 0.95 + rand() * 0.16);
   }
@@ -2548,11 +2553,22 @@ const SOLIDS = (() => {
   let nBox = 0, nTree = 0;
   (window.__townGroups || []).forEach(g => {
     g.children.forEach(ch => {
+      // a town child is turned to follow the street, so its axis-aligned box is much bigger
+      // than the thing itself: a 9 by 7 m block at 45 degrees becomes an 11 by 11 m box, and
+      // those inflated boxes were reaching into the driving lane. measure the child with its
+      // own rotation removed and keep the angle, so the test matches what is drawn.
+      const rot = ch.rotation ? ch.rotation.y : 0;
+      if (ch.rotation) ch.rotation.y = 0;
+      ch.updateMatrixWorld(true);
       box3.setFromObject(ch);
+      if (ch.rotation) { ch.rotation.y = rot; ch.updateMatrixWorld(true); }
       if (!isFinite(box3.min.x) || !isFinite(box3.max.x)) return;
       const sx = box3.max.x - box3.min.x, sz = box3.max.z - box3.min.z;
       if (Math.min(sx, sz) < 1.1) return;              // people and small props are not walls
-      const b = { x: (box3.min.x + box3.max.x) / 2, z: (box3.min.z + box3.max.z) / 2, hx: sx / 2, hz: sz / 2, box: true };
+      const b = { x: (box3.min.x + box3.max.x) / 2, z: (box3.min.z + box3.max.z) / 2, hx: sx / 2, hz: sz / 2, rot: rot, box: true, name: ch.name || '' };
+      // the lane is sacred: anything whose footprint can reach within 8 m of the centreline
+      // stops being a wall, so no layout change can ever put an invisible one in his way again
+      if (roadDistance(b.x, b.z).d - Math.hypot(b.hx, b.hz) < 9.0) return;
       nBox++;
       for (let cx = Math.floor((b.x - b.hx) / CELL); cx <= Math.floor((b.x + b.hx) / CELL); cx++)
         for (let cz = Math.floor((b.z - b.hz) / CELL); cz <= Math.floor((b.z + b.hz) / CELL); cz++) {
@@ -2612,10 +2628,16 @@ function solidHit(px, pz, rad) {
     for (let i = 0; i < a.length; i++) {
       const o = a[i];
       if (o.box) {
-        const qx = Math.max(o.x - o.hx, Math.min(px, o.x + o.hx));
-        const qz = Math.max(o.z - o.hz, Math.min(pz, o.z + o.hz));
-        const dx = px - qx, dz = pz - qz;
-        if (dx * dx + dz * dz < rad * rad) return { o, qx: qx, qz: qz, dx: dx, dz: dz, inside: (px === qx && pz === qz) };
+        // test against the box as it is turned, not its axis-aligned shadow
+        let lx = px - o.x, lz = pz - o.z;
+        if (o.rot) {
+          const cs = Math.cos(o.rot), sn = Math.sin(o.rot);
+          const tx = lx * cs - lz * sn; lz = lx * sn + lz * cs; lx = tx;
+        }
+        const qx = Math.max(-o.hx, Math.min(lx, o.hx));
+        const qz = Math.max(-o.hz, Math.min(lz, o.hz));
+        const dx = lx - qx, dz = lz - qz;
+        if (dx * dx + dz * dz < rad * rad) return { o, qx: o.x, qz: o.z, dx: dx, dz: dz, inside: (lx === qx && lz === qz) };
       } else {
         const dx = px - o.x, dz = pz - o.z, need = o.r + rad;
         if (dx * dx + dz * dz < need * need) return { o, qx: o.x, qz: o.z, dx: dx, dz: dz, inside: false };
@@ -2632,34 +2654,84 @@ const TRAFFIC = (() => {
   const N = roadSamples.length;
   let seg = 4;
   { let sum = 0; for (let i = 1; i < 40; i++) sum += Math.hypot(roadSamples[i].x - roadSamples[i - 1].x, roadSamples[i].z - roadSamples[i - 1].z); seg = sum / 39 || 4; }
-  const paints = [0xded8ca, 0x9fa9ae, 0x39434d, 0xb1743c, 0x6f7a55, 0x8d2f26].map(c => new THREE.MeshStandardMaterial({ color: c, roughness: 0.62, metalness: 0.18 }));
-  const glass = new THREE.MeshStandardMaterial({ color: 0x1b2228, roughness: 0.22, metalness: 0.55 });
-  const tyre = new THREE.MeshStandardMaterial({ color: 0x14100e, roughness: 1 });
-  const wheelGeo = new THREE.CylinderGeometry(0.34, 0.34, 0.26, 10);
+  // a real pickup, not a painted box: Land Cruiser 70 / الشاص proportions, nose at +Z.
+  // body 5.2 m, track 1.52 m, 3.18 m wheelbase, wheels 0.78 m across the tread.
+  const COLORS = [0xe8e8e4, 0xb9bcc0, 0xd9cbb0, 0xc9b18a, 0x22304a, 0x1b2436, 0x2f4436, 0x5d6350,
+                  0x5c1f24, 0xa32a24, 0x1a1b1d, 0x6b6f72, 0x7f97a8, 0xb5651d];
+  const paints = COLORS.map(c => new THREE.MeshStandardMaterial({ color: c, roughness: 0.34, metalness: 0.45 }));
+  const glass = new THREE.MeshStandardMaterial({ color: 0x141c22, roughness: 0.07, metalness: 0.72 });
+  const dark = new THREE.MeshStandardMaterial({ color: 0x14151a, roughness: 0.82, metalness: 0.06 });
+  const chrome = new THREE.MeshStandardMaterial({ color: 0xb9bec4, roughness: 0.24, metalness: 0.92 });
+  const lamp = new THREE.MeshStandardMaterial({ color: 0xfff3d0, roughness: 0.3, metalness: 0.1, emissive: 0x2e2410 });
+  const tyre = dark;
+  const wheelGeo = new THREE.CylinderGeometry(0.39, 0.39, 0.29, 12);
+  const rimGeo = new THREE.CylinderGeometry(0.21, 0.21, 0.30, 10);
+  const B = (w, h, d, mat, x, y, z) => { const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat); m.position.set(x, y, z); m.castShadow = true; return m; };
   function makeCar(kind) {
     const g = new THREE.Group();
     const paint = paints[(rand() * paints.length) | 0];
-    const long = kind === 1 ? 5.6 : 4.1, wide = kind === 1 ? 2.0 : 1.8;
-    const body = new THREE.Mesh(new THREE.BoxGeometry(wide, 0.72, long), paint);
-    body.position.y = 0.66; body.castShadow = true; g.add(body);
-    if (kind === 1) {
-      const cab = new THREE.Mesh(new THREE.BoxGeometry(wide * 0.96, 1.15, 1.5), paint);
-      cab.position.set(0, 1.4, long * 0.22); cab.castShadow = true; g.add(cab);
-      const win = new THREE.Mesh(new THREE.BoxGeometry(wide * 0.86, 0.5, 1.3), glass);
-      win.position.set(0, 1.62, long * 0.22); g.add(win);
-      const bed = new THREE.Mesh(new THREE.BoxGeometry(wide * 0.94, 0.5, long * 0.44), paint);
-      bed.position.set(0, 1.06, -long * 0.24); g.add(bed);
-    } else {
-      const cab = new THREE.Mesh(new THREE.BoxGeometry(wide * 0.94, 0.66, 1.85), paint);
-      cab.position.set(0, 1.32, -0.12); cab.castShadow = true; g.add(cab);
-      const win = new THREE.Mesh(new THREE.BoxGeometry(wide * 0.86, 0.34, 1.7), glass);
-      win.position.set(0, 1.45, -0.12); g.add(win);
+    const cabLong = kind === 1;                 // 1 = double cab
+    const W = 1.79;
+    // chassis and floor
+    g.add(B(W * 0.94, 0.20, 4.9, dark, 0, 0.60, 0));
+    // main body sides, from the nose to the tail
+    g.add(B(W, 0.46, 4.95, paint, 0, 0.92, -0.02));
+    // bonnet, slightly proud and sloping down to the grille
+    g.add(B(W * 0.97, 0.13, 1.44, paint, 0, 1.19, 1.80));
+    g.add(B(W * 0.99, 0.34, 0.30, paint, 0, 1.00, 2.44));
+    // cabin: windscreen slope, roof, back wall
+    const cabFront = cabLong ? 1.06 : 1.10;
+    const cabBack = cabLong ? -0.62 : -0.18;
+    g.add(B(W * 0.96, 0.62, cabFront - cabBack, paint, 0, 1.30, (cabFront + cabBack) / 2));   // waist
+    const roofY = 2.00, roofFront = cabFront - 0.42, roofBack = cabBack + 0.02;
+    g.add(B(W * 0.90, 0.10, roofFront - roofBack, paint, 0, roofY, (roofFront + roofBack) / 2));  // roof
+    // pillars and glass: windscreen, side windows, back window
+    const ws = B(W * 0.86, 0.78, 0.07, glass, 0, 1.62, cabFront - 0.19);
+    ws.rotation.x = -0.50; g.add(ws);
+    const rw = B(W * 0.84, 0.56, 0.07, glass, 0, 1.66, roofBack + 0.05);
+    rw.rotation.x = 0.10; g.add(rw);
+    for (const sx of [-1, 1]) {
+      const side = B(0.05, 0.52, (roofFront - roofBack) * 0.86, glass, sx * W * 0.455, 1.68, (roofFront + roofBack) / 2);
+      g.add(side);
+      const ap = B(0.06, 0.60, 0.10, paint, sx * W * 0.455, 1.66, roofFront + 0.02);   // A pillar
+      ap.rotation.x = -0.50; g.add(ap);
+      const cp = B(0.06, 0.58, 0.09, paint, sx * W * 0.455, 1.66, roofBack + 0.06);    // C pillar
+      g.add(cp);
     }
-    [[-wide * 0.52, long * 0.33], [wide * 0.52, long * 0.33], [-wide * 0.52, -long * 0.33], [wide * 0.52, -long * 0.33]].forEach(q => {
-      const m = new THREE.Mesh(wheelGeo, tyre); m.rotation.z = Math.PI / 2; m.position.set(q[0], 0.34, q[1]); g.add(m);
-    });
+    // load bed: floor, two sides, tailgate
+    const bedFront = cabBack, bedBack = -2.52, bedY = 1.14;
+    g.add(B(W * 0.98, 0.10, bedFront - bedBack, paint, 0, bedY, (bedFront + bedBack) / 2));
+    for (const sx of [-1, 1]) g.add(B(0.09, 0.50, bedFront - bedBack, paint, sx * W * 0.455, bedY + 0.24, (bedFront + bedBack) / 2));
+    g.add(B(W * 0.98, 0.50, 0.09, paint, 0, bedY + 0.24, bedBack));
+    g.add(B(W * 0.92, 0.06, bedFront - bedBack - 0.1, dark, 0, bedY + 0.06, (bedFront + bedBack) / 2));
+    // wheel arches in black plastic, wheels set out to the right track
+    for (const [az, ax] of [[1.62, 1], [-1.56, 1]]) {
+      for (const sx of [-1, 1]) {
+        g.add(B(0.13, 0.30, 1.16, dark, sx * (W * 0.5 + 0.02), 0.86, az));
+        const wh = new THREE.Mesh(wheelGeo, tyre); wh.rotation.z = Math.PI / 2;
+        wh.position.set(sx * 0.76, 0.39, az); wh.castShadow = true; g.add(wh);
+        const rim = new THREE.Mesh(rimGeo, chrome); rim.rotation.z = Math.PI / 2;
+        rim.position.set(sx * 0.765, 0.39, az); g.add(rim);
+      }
+    }
+    // front: grille, slats, round lamps, bumper. rear: bumper and tail lamps
+    g.add(B(W * 0.78, 0.40, 0.08, dark, 0, 0.98, 2.58));
+    for (let k = 0; k < 3; k++) g.add(B(W * 0.74, 0.04, 0.05, chrome, 0, 0.86 + k * 0.13, 2.62));
+    for (const sx of [-1, 1]) {
+      const hl = new THREE.Mesh(new THREE.CylinderGeometry(0.115, 0.115, 0.07, 12), lamp);
+      hl.rotation.x = Math.PI / 2; hl.position.set(sx * 0.58, 1.03, 2.61); g.add(hl);
+      g.add(B(0.22, 0.16, 0.06, lamp, sx * 0.72, 0.98, -2.56));
+      g.add(B(0.07, 0.10, 0.22, dark, sx * (W * 0.5 + 0.06), 1.62, cabFront - 0.34));   // mirror arm
+      g.add(B(0.05, 0.20, 0.13, dark, sx * (W * 0.5 + 0.14), 1.56, cabFront - 0.36));   // mirror head
+    }
+    g.add(B(W * 1.02, 0.16, 0.16, chrome, 0, 0.72, 2.62));
+    g.add(B(W * 1.00, 0.14, 0.14, chrome, 0, 0.74, -2.58));
+    g.add(B(W * 0.55, 0.10, 0.05, chrome, 0, 1.24, 2.62));    // badge strip
+    // exhaust and a step under each door
+    g.add(B(0.10, 0.10, 0.30, dark, 0.52, 0.50, -2.62));
+    for (const sx of [-1, 1]) g.add(B(0.16, 0.06, 1.5, dark, sx * (W * 0.5 + 0.03), 0.62, 0.15));
     g.traverse(o => { o.frustumCulled = true; });
-    // one mesh per material instead of eight parts
+    // one mesh per material instead of forty parts
     {
       const parts = [];
       g.traverse(o => { if (o.isMesh) parts.push(o); });
@@ -2689,11 +2761,13 @@ const TRAFFIC = (() => {
   for (let i = 0; i < COUNT; i++) {
     const dir = i % 2 === 0 ? 1 : -1;
     const kind = rand() < 0.35 ? 1 : 0;
+    const lane0 = (dir > 0 ? 1 : -1) * (2.4 + rand() * 0.5);
     cars.push({
       s: ((i + 0.5) / COUNT) * N,
       dir: dir,
       spd: 13 + rand() * 8,
-      lane: (dir > 0 ? 1 : -1) * (2.4 + rand() * 0.5),
+      lane: lane0,
+      laneBase: lane0,
       mesh: makeCar(kind),
       x: 0, z: 0, len: kind === 1 ? 5.6 : 4.1
     });
@@ -2808,6 +2882,16 @@ function updateTraffic(dt) {
     const a = roadSamples[k - 1], b = roadSamples[k + 1];
     const hd = Math.atan2(b.x - a.x, b.z - a.z);
     const rx = Math.cos(hd), rz = -Math.sin(hd);
+    c.x = roadSamples[k].x + rx * c.lane;
+    c.z = roadSamples[k].z + rz * c.lane;
+    // he is doing 150 and they are doing 40: a car in his line moves over rather than
+    // stopping him dead. it eases out to the shoulder while he is close and comes back after.
+    const dxT = state.x - c.x, dzT = state.z - c.z;
+    const near = (dxT * dxT + dzT * dzT) < 48 * 48;
+    const want = near ? c.laneBase + (c.dir > 0 ? 3.4 : -3.4) : c.laneBase;
+    const dl = want - c.lane;
+    const step = Math.min(Math.abs(dl), 9 * dt) * (dl < 0 ? -1 : 1);
+    c.lane += step;
     c.x = roadSamples[k].x + rx * c.lane;
     c.z = roadSamples[k].z + rz * c.lane;
     c.mesh.position.set(c.x, terrainH(c.x, c.z), c.z);
@@ -3581,7 +3665,8 @@ function step(dt) {
         const nx = dd > 0.001 ? dx / dd : 1, nz = dd > 0.001 ? dz / dd : 0;
         state.x = c.x + nx * need;
         state.z = c.z + nz * need;
-        state.speed = state.speed > 0 ? Math.min(state.speed * 0.15, 1.8) : Math.max(state.speed, -1.2);
+        // a car is a shove, not a wall: he loses speed and gets pushed aside but keeps moving
+        state.speed = state.speed > 0 ? Math.max(state.speed * 0.55, 7) : Math.min(state.speed * 0.55, -7);
         window.__hitCar = (window.__hitCar || 0) + 1;
         (window.__hits = window.__hits || []).push({ k: 'car', x: Math.round(c.x), z: Math.round(c.z), gap: +dd.toFixed(2), atx: Math.round(state.x), atz: Math.round(state.z) });
         if (window.__hits.length > 80) window.__hits.shift();
