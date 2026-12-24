@@ -921,7 +921,10 @@ const shadowCatcher = new THREE.Mesh(
 shadowCatcher.rotation.x = -Math.PI / 2;
 shadowCatcher.receiveShadow = true;
 shadowCatcher.renderOrder = 2;
-if (!new URLSearchParams(location.search).has('nocatch')) scene.add(shadowCatcher);
+// the contact catcher is a 32 m plane draped over the terrain. once the ground rolls, its flat
+// triangles lift off the surface and it paints a hard-edged dark sheet across the frame. the
+// ground already receives shadows, so it is no longer added to the scene.
+shadowCatcher.visible = false;
 
 const farGround = buildTerrainGrid(FN, FSIZE, fHeights, './ground_far.jpg', false, 1200, { rock: true });
 farGround.material.color.setRGB(0.70, 0.55, 0.45);
@@ -3923,15 +3926,6 @@ function step(dt) {
   {
     const gdx = state.x - grassAnchorX, gdz = state.z - grassAnchorZ;
     if (gdx * gdx + gdz * gdz > 64) { grassField.refill(state.x, state.z); grassAnchorX = state.x; grassAnchorZ = state.z; }
-  }
-  shadowCatcher.position.set(state.x, 0, state.z);
-  {
-    const cp = catcherGeo.attributes.position;
-    for (let ci = 0; ci < cp.count; ci++) {
-      const lx = cp.getX(ci), ly = cp.getY(ci);
-      cp.setZ(ci, terrainH(state.x + lx, state.z - ly) + 0.04);
-    }
-    cp.needsUpdate = true;
   }
   sun.position.copy(truck.position).add(sunDir.clone().multiplyScalar(170));
   sun.target.position.copy(truck.position);
