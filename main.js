@@ -1199,6 +1199,7 @@ const grassField = (() => {
 }
 let grassAnchorX = (roadSamples[6] || { x: 0 }).x, grassAnchorZ = (roadSamples[6] || { z: 0 }).z;
 const ROCKS = [];
+window.__rocks = ROCKS;
 function scatter(geo, mat, count, minRoad, sMin, sMax, cast, skipCanyon) {
   const inst = new THREE.InstancedMesh(geo, mat, count);
   const m = new THREE.Matrix4(), q = new THREE.Quaternion(), sc = new THREE.Vector3(), p = new THREE.Vector3();
@@ -1232,7 +1233,7 @@ function scatter(geo, mat, count, minRoad, sMin, sMax, cast, skipCanyon) {
   }
   shrubGeo.computeVertexNormals();
   scatter(shrubGeo, new THREE.MeshStandardMaterial({ color: 0x5d6040, roughness: 0.95, flatShading: true }), 620, 5.5, 0.6, 2.0, true, true);
-  scatter(new THREE.DodecahedronGeometry(1, 0), new THREE.MeshStandardMaterial({ color: 0x776555, roughness: 0.93, flatShading: true }), 420, 9.0, 0.2, 0.9, true, true);
+  scatter(new THREE.DodecahedronGeometry(1, 0), new THREE.MeshStandardMaterial({ color: 0x776555, roughness: 0.93, flatShading: true }), 420, 16.0, 0.5, 1.3, true, true);
 }
 // basalt rubble: broken lava and scree along the Tibesti stretch of the track.
 // Cast shadows so the low sun throws hard, long shadows across the road.
@@ -1257,7 +1258,7 @@ function rubbleField(count, sLo, sHi, rMin, rMax, sMin, sMax, tintA, tintB) {
     const s0 = roadSamples[lo + ((rand() * Math.max(1, hi - lo)) | 0)];
     const a = rand() * 6.283, rad = rMin + Math.pow(rand(), 1.5) * (rMax - rMin);
     const x = s0.x + Math.cos(a) * rad, z = s0.z + Math.sin(a) * rad;
-    if (roadDistance(x, z).d < 4.4) continue;
+    if (roadDistance(x, z).d < 13.0) continue;
     const y = terrainH(x, z);
     const s = sMin + Math.pow(rand(), 2.2) * (sMax - sMin);
     p.set(x, y + s * 0.18, z);
@@ -3254,6 +3255,7 @@ function step(dt) {
   const fwd = new THREE.Vector3(Math.sin(state.heading), 0, Math.cos(state.heading));
   const rightV = new THREE.Vector3(Math.cos(state.heading), 0, -Math.sin(state.heading));
   const slope = (terrainH(state.x + fwd.x * 6, state.z + fwd.z * 6) - terrainH(state.x - fwd.x * 6, state.z - fwd.z * 6)) / 12;
+  window.__lastSlope = slope;
   state.speed -= slope * 9.8 * 0.4 * (1 - 0.10 * game.tyre) * dt;
   state.speed = clamp(state.speed, -9, MAXSPD);
 
@@ -3285,6 +3287,8 @@ function step(dt) {
       state.z = rk.z + nz * need;
       state.speed = state.speed > 0 ? Math.min(state.speed * 0.20, 2.2) : Math.max(state.speed, -1.2);
       window.__hitRock = (window.__hitRock || 0) + 1;
+      (window.__hits = window.__hits || []).push({ k: 'rock', x: Math.round(rk.x), z: Math.round(rk.z), r: +rk.r.toFixed(2), gap: +dd.toFixed(2), atx: Math.round(state.x), atz: Math.round(state.z) });
+      if (window.__hits.length > 80) window.__hits.shift();
     }
   }
   // walls: nothing drives through a building or a tree
@@ -3334,7 +3338,19 @@ function step(dt) {
       }
     }
   }
-  updateGame(dt);
+  // stall watch: a stop with nothing hit has to name its reason
+  {
+    const sp = state.speed;
+    updateGame(dt);
+    if (sp - state.speed > 2.5) {
+      (window.__drops = window.__drops || []).push({ from: +sp.toFixed(1), to: +state.speed.toFixed(1), slope: +(window.__lastSlope || 0).toFixed(2), x: Math.round(state.x), z: Math.round(state.z), gas: !!keys.gas });
+      if (window.__drops.length > 30) window.__drops.shift();
+    }
+    if (sp > 5 && Math.abs(state.speed) < 1.5) {
+      (window.__stalls = window.__stalls || []).push({ from: +sp.toFixed(1), board: !!window.__boardOpen, garage: !!window.__garageOpen, fuel: +game.fuel.toFixed(1), gas: !!keys.gas, brake: !!keys.brake, x: Math.round(state.x), z: Math.round(state.z) });
+      if (window.__stalls.length > 20) window.__stalls.shift();
+    }
+  }
 
   let gy = terrainH(state.x, state.z);
   truck.position.set(state.x, gy, state.z);
