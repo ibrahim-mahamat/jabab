@@ -2756,14 +2756,14 @@ const game = {
   job: (_saved.job && typeof _saved.job === 'object' && _saved.job.to != null) ? _saved.job : null,
   offers: null, inTown: false, late: false, tick: 0,
   box: (_saved.box === 'manual' ? 'manual' : 'auto'),
-  fpsCap: ([60, 90, 120].indexOf(Number(_saved.fpsCap)) >= 0 ? Number(_saved.fpsCap) : 120)
+
 };
 function persist() {
   try {
     localStorage.setItem(SAVE_KEY, JSON.stringify({
       money: game.money, fuel: game.fuel, up: game.up, idx: game.idx,
       eng: game.eng, tyre: game.tyre, paint: game.paint, cloth: game.cloth, veh: game.veh, vehOwned: game.vehOwned,
-      job: game.job, box: game.box, fpsCap: game.fpsCap
+      job: game.job, box: game.box
     }));
   } catch (e) {}
 }
@@ -3103,13 +3103,6 @@ function applyBox() {
   }
 }
 function renderSettings() {
-  const f = document.getElementById('sFps');
-  if (f) {
-    f.innerHTML = '';
-    [[120, 120], [90, 90], [60, 60]].forEach(([label, val]) => {
-      f.appendChild(gbtn(String(label), game.fpsCap === val, false, () => { game.fpsCap = val; persist(); renderSettings(); }));
-    });
-  }
   applyBox();
 }
 function openSettings() { renderSettings(); const e = document.getElementById('settings'); if (e) e.classList.add('on'); window.__settingsOpen = true; }
@@ -3204,6 +3197,8 @@ function step(dt) {
       }
       state.speed = state.speed > 0 ? Math.min(state.speed * 0.12, 1.6) : Math.max(state.speed, -1.0);
       window.__hitWall = (window.__hitWall || 0) + 1;
+      (window.__hits = window.__hits || []).push({ k: hit.o.box ? 'box' : 'tree', x: Math.round(hit.o.x), z: Math.round(hit.o.z), hx: hit.o.box ? +hit.o.hx.toFixed(1) : 0, hz: hit.o.box ? +hit.o.hz.toFixed(1) : 0, r: hit.o.r || 0, gap: +Math.hypot(hit.dx, hit.dz).toFixed(2), atx: Math.round(tx), atz: Math.round(tz) });
+      if (window.__hits.length > 80) window.__hits.shift();
       break;
     }
   }
@@ -3221,6 +3216,8 @@ function step(dt) {
         state.z = c.z + nz * need;
         state.speed = state.speed > 0 ? Math.min(state.speed * 0.15, 1.8) : Math.max(state.speed, -1.2);
         window.__hitCar = (window.__hitCar || 0) + 1;
+        (window.__hits = window.__hits || []).push({ k: 'car', x: Math.round(c.x), z: Math.round(c.z), gap: +dd.toFixed(2), atx: Math.round(state.x), atz: Math.round(state.z) });
+        if (window.__hits.length > 80) window.__hits.shift();
       }
     }
   }
@@ -3365,21 +3362,9 @@ function step(dt) {
   if (window.__applyCam) window.__applyCam();
 }
 
-let __lastDraw = 0, __fpsT = 0, __fpsN = 0;
 function frame() {
   if (window.__stripMode) return;
   clock.getDelta();
-  {
-    const iv = 1000 / (game.fpsCap || 120);
-    const nowMs = performance.now();
-    if (!window.__cine && !window.__dump && nowMs - __lastDraw < iv - 2) { requestAnimationFrame(frame); return; }
-    __lastDraw = nowMs;
-    __fpsN++;
-    if (nowMs - __fpsT > 500) { window.__fpsNow = Math.round(__fpsN * 1000 / (nowMs - __fpsT)); __fpsN = 0; __fpsT = nowMs;
-      const sn = document.getElementById('sNow');
-      if (sn && window.__settingsOpen) sn.textContent = window.__fpsNow + ' فريم/ث';
-    }
-  }
   let dt;
   if (window.__cine) { dt = window.__cineDt; }
   else { dt = Math.min(0.05, clock.getDelta() || 0.016) * (window.__fast || 1); }
