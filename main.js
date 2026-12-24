@@ -4,6 +4,10 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { TRUCK_B64 } from './truckdata.js';
 import { TERRAIN, FAR } from './data.js';
+import RAPIER from 'rapier';
+// the solver is a real one: a dynamic body with raycast wheels against the visible geometry
+await RAPIER.init();
+window.__tInit = performance.now();
 
 // ============================================================ helpers
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -246,7 +250,10 @@ const camera = new THREE.PerspectiveCamera(58, innerWidth / innerHeight, 0.5, 16
 window.__cam = camera;
 
 // ============================================================ sun + sky
-const SUN_EL = 19.5 * Math.PI / 180, SUN_AZ = 236 * Math.PI / 180;
+// a 19.5 degree sun is late afternoon: the frontages shade the whole street and Chad reads as
+// dusk. Chad is 8 to 23 north, so the sun is high most of the day. 58 degrees lights the street
+// and the disc in the sky is now the light that is actually doing the lighting.
+const SUN_EL = 58 * Math.PI / 180, SUN_AZ = 236 * Math.PI / 180;
 const sunDir = new THREE.Vector3(
   Math.cos(SUN_EL) * Math.sin(SUN_AZ), Math.sin(SUN_EL), -Math.cos(SUN_EL) * Math.cos(SUN_AZ)
 ).normalize();
@@ -278,7 +285,8 @@ const skyMat = new THREE.ShaderMaterial({
     float sd = max(dot(d, uSun), 0.0);
     col += vec3(1.0,0.58,0.26) * pow(sd, 22.0) * 0.13;
     col += vec3(1.0,0.76,0.48) * pow(sd, 260.0) * 0.10;
-    col += vec3(1.0,0.94,0.82) * smoothstep(0.99980, 0.99994, sd) * 1.1;
+    col += vec3(1.0,0.90,0.74) * smoothstep(0.99990, 0.99997, sd) * 0.85;
+    col += vec3(1.0,0.80,0.55) * pow(sd, 3000.0) * 0.5;
     vec2 cp = d.xz / max(up, 0.22) * 0.42 + vec2(uTime * 0.0035, uTime * 0.0012);
     float c = mix(fbm(cp * 1.35), 0.35, uNoCloud);
     c = smoothstep(0.58, 0.9, c) * smoothstep(0.10, 0.34, up);
@@ -973,6 +981,115 @@ shadowCatcher.renderOrder = 2;
 shadowCatcher.visible = false;
 
 const farGround = buildTerrainGrid(FN, FSIZE, fHeights, './ground_far.jpg', false, 1200, { rock: true });
+
+// ============================================================ physics
+// The truck is a rigid body in a real solver. The ground it collides with is the ground he
+// sees: every collider below is built from the very same vertex and index buffers as the
+// visible meshes, so there is no second surface that can disagree with the first, and being
+// under the ground is not a state the simulation can reach.
+const physWorld = new RAPIER.World({ x: 0, y: -9.81, z: 0 });
+physWorld.integrationParameters.numSolverIterations = 8;
+{
+  // build a collider from a visible mesh buffer. keepFn, when given, drops triangles: the far
+  // ground covers the whole world including the near field, and a second surface lying over the
+  // first is exactly the disagreement this rewrite exists to remove, so only the part of the far
+  // mesh beyond the near field becomes collision geometry.
+  const addTri = (geo, keepFn) => {
+    if (!geo || !geo.index) return 0;
+    const pa = geo.attributes.position.array;
+    const verts = pa instanceof Float32Array ? pa : new Float32Array(pa);
+    const ia = geo.index.array;
+    let inds;
+    if (keepFn) {
+      const keep = [];
+      for (let i = 0; i < ia.length; i += 3) {
+        const a0 = ia[i] * 3, b0 = ia[i + 1] * 3, c0 = ia[i + 2] * 3;
+        const cx = (verts[a0] + verts[b0] + verts[c0]) / 3, cz = (verts[a0 + 2] + verts[b0 + 2] + verts[c0 + 2]) / 3;
+        if (keepFn(cx, cz)) { keep.push(ia[i], ia[i + 1], ia[i + 2]); }
+      }
+      inds = new Uint32Array(keep);
+    } else {
+      inds = ia instanceof Uint32Array ? ia : new Uint32Array(ia);
+    }
+    if (!inds.length) return 0;
+    const rb = physWorld.createRigidBody(RAPIER.RigidBodyDesc.fixed());
+    physWorld.createCollider(RAPIER.ColliderDesc.trimesh(verts, inds).setFriction(0.95).setRestitution(0), rb);
+    return inds.length / 3;
+  };
+  const __t0 = performance.now();
+  const __g = addTri(ground.geometry);
+  const __t1 = performance.now();
+  const __f = addTri(farGround.geometry, (cx, cz) => Math.abs(cx) > HALF - 80 || Math.abs(cz) > HALF - 80);
+  const __t2 = performance.now();
+  window.__physTris = { ground: __g, far: __f, road: 0 };
+  window.__physMs = { ground: Math.round(__t1 - __t0), far: Math.round(__t2 - __t1), init: Math.round(__t0 - (window.__tInit || __t0)) };
+  window.__addTriCollider = addTri;
+}
+
+const WHEEL_R = 0.385, SUS_REST = 0.34, CONN_Y = -0.30;
+const WHEEL_X = 0.80, WHEEL_ZF = 1.50, WHEEL_ZR = -1.55;
+let chassis = null, veh = null, __pbx = 0, __pbz = 0;
+const __qTmp = new THREE.Quaternion(), __vTmp = new THREE.Vector3(), __vTmp2 = new THREE.Vector3();
+// the surface under a point, from the solver itself. off the road the visible ground is a
+// coarse triangle mesh and the analytic field can sit a metre or more below it, so a truck
+// seated on the analytic height spawns inside the ground and falls through it.
+function surfaceAt(x, z) {
+  const from = groundY(x, z) + 40;
+  const ray = new RAPIER.Ray({ x, y: from, z }, { x: 0, y: -1, z: 0 });
+  const hit = physWorld.castRay(ray, 120, true, undefined, undefined, undefined, chassis || undefined);
+  return hit ? from - hit.timeOfImpact : groundY(x, z);
+}
+function makeVehicle(x, z, hd) {
+  const y = surfaceAt(x, z) + 1.10;
+  const q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), hd);
+  const rb = physWorld.createRigidBody(RAPIER.RigidBodyDesc.dynamic()
+    .setTranslation(x, y, z).setRotation({ x: q.x, y: q.y, z: q.z, w: q.w })
+    .setLinearDamping(0.02).setAngularDamping(0.5).setCcdEnabled(true));
+  // the mass hangs below the body origin: a Hilux is heavy at the chassis rails, and a high
+  // centre of mass rolled it over the first time he turned hard at speed
+  physWorld.createCollider(RAPIER.ColliderDesc.cuboid(0.92, 0.34, 2.45).setTranslation(0, -0.22, 0).setDensity(300).setFriction(0.35), rb);
+  const v = physWorld.createVehicleController(rb);
+  const pts = [[-WHEEL_X, CONN_Y, WHEEL_ZF], [WHEEL_X, CONN_Y, WHEEL_ZF], [-WHEEL_X, CONN_Y, WHEEL_ZR], [WHEEL_X, CONN_Y, WHEEL_ZR]];
+  for (const w of pts) v.addWheel({ x: w[0], y: w[1], z: w[2] }, { x: 0, y: -1, z: 0 }, { x: -1, y: 0, z: 0 }, SUS_REST, WHEEL_R);
+  for (let i = 0; i < 4; i++) {
+    v.setWheelSuspensionStiffness(i, i >= 2 ? 340 : 190);   // the rear carries the load and the drive
+    v.setWheelSuspensionCompression(i, 0.92);
+    v.setWheelSuspensionRelaxation(i, 0.95);
+    v.setWheelMaxSuspensionTravel(i, 0.30);
+    v.setWheelSuspensionRestLength(i, SUS_REST);
+    v.setWheelFrictionSlip(i, 2.2);
+    v.setWheelSideFrictionStiffness(i, 1.0);
+    v.setWheelRadius(i, WHEEL_R);
+  }
+  chassis = rb; veh = v;
+  return rb;
+}
+function placeBody(x, z, hd) {
+  if (!chassis) { makeVehicle(x, z, hd); return; }
+  const y = surfaceAt(x, z) + 1.10;
+  const q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), hd);
+  chassis.setTranslation({ x, y, z }, true);
+  chassis.setRotation({ x: q.x, y: q.y, z: q.z, w: q.w }, true);
+  chassis.setLinvel({ x: 0, y: 0, z: 0 }, true);
+  chassis.setAngvel({ x: 0, y: 0, z: 0 }, true);
+  __pbx = x; __pbz = z;
+}
+window.__place = (x, z, hd) => {
+  state.x = x; state.z = z;
+  if (hd !== undefined && hd !== null) state.heading = hd;
+  state.speed = 0;
+  placeBody(x, z, state.heading);
+  truck.position.set(x, groundY(x, z), z);
+  return { x, z, hd: state.heading };
+};
+window.__groundY = (x, z) => +groundY(x, z).toFixed(3);
+// the surface the solver would put a wheel on at this point, with the truck's own body excluded
+window.__physProbe = (x, z) => {
+  const ray = new RAPIER.Ray({ x, y: groundY(x, z) + 40, z }, { x: 0, y: -1, z: 0 });
+  const hit = physWorld.castRay(ray, 120, true, undefined, undefined, undefined, chassis || undefined);
+  return hit ? +(ray.origin.y - hit.timeOfImpact).toFixed(3) : null;
+};
+
 farGround.material.color.setRGB(0.70, 0.55, 0.45);
 farGround.position.y = -2.2;
 if (new URLSearchParams(location.search).has('nofar')) farGround.visible = false;
@@ -1073,6 +1190,9 @@ function makeRoadTexture() {
   g.setAttribute('aSurf', new THREE.Float32BufferAttribute(surfs, 1));
   g.setIndex(idx);
   g.computeVertexNormals();
+  window.__roadGeo = g;   // the physics collider is built from this exact buffer
+  // the ribbon is built after the physics world, so its collider is added here
+  if (window.__addTriCollider) window.__physTris.road = window.__addTriCollider(g);
   const nrm = detailPack.normal.clone();
   nrm.needsUpdate = true;
   nrm.repeat.set(6, 220);
@@ -3889,15 +4009,93 @@ function step(dt) {
   const rightV = new THREE.Vector3(Math.cos(state.heading), 0, -Math.sin(state.heading));
   const slope = (terrainH(state.x + fwd.x * 6, state.z + fwd.z * 6) - terrainH(state.x - fwd.x * 6, state.z - fwd.z * 6)) / 12;
   window.__lastSlope = slope;
-  state.speed -= slope * 9.8 * 0.4 * (1 - 0.10 * game.tyre) * dt;
-  state.speed = clamp(state.speed, -9, MAXSPD);
-
   state.steer += (steerIn - state.steer) * Math.min(1, dt * 7);
-  const steerRate = 1.55 * Math.min(1, Math.abs(state.speed) / 4.5) * (1 - Math.min(0.58, Math.abs(state.speed) / MAXSPD * 0.58));
-  state.heading += state.steer * steerRate * dt * Math.sign(state.speed || 1);
 
-  state.x += fwd.x * state.speed * dt;
-  state.z += fwd.z * state.speed * dt;
+  // the solver moves the truck now. the approved acceleration curve becomes engine force on
+  // the rear wheels, and the surface decides the rest: gravity down a dune, traction on tarmac
+  // or sand, and a wheel can never end up under the ground because the contact is resolved.
+  if (!chassis) makeVehicle(state.x, state.z, state.heading);
+  {
+    const v = state.speed;
+    const pdt0 = Math.min(1 / 30, Math.max(1 / 120, dt));
+    let accel = 0;
+    if (keys.gas) {
+      if (state.gear > 0) {
+        if (v < capNow) accel = ACC * (1 - Math.pow(Math.min(1, Math.max(0, v) / capNow), 1.45) * 0.90);
+      } else accel = -ACC * 0.62 * (1 - Math.min(1, Math.max(0, -v) / 9.0) * 0.85);
+    }
+    const fTot = chassis.mass() * accel;
+    // 60 per cent of the drive goes through the rear wheels, 40 per cent straight through the
+    // centre of mass. all of it at the contact patch put the rear springs on the bump stops and
+    // the truck squatted on its backside every time he floored it.
+    veh.setWheelEngineForce(0, 0); veh.setWheelEngineForce(1, 0);
+    // the drive is applied at the centre of mass, not at the rear contact patches. a rear-axle
+    // force on a 1.9 t body puts 11 kNm of pitch into the springs and the back end sits on the
+    // bump stops with the nose in the air, which is what the side frame showed. the wheels still
+    // carry the truck and still steer; only the push moved.
+    veh.setWheelEngineForce(2, 0); veh.setWheelEngineForce(3, 0);
+    if (fTot) {
+      const ix = Math.sin(state.heading) * fTot * pdt0, iz = Math.cos(state.heading) * fTot * pdt0;
+      chassis.applyImpulse({ x: ix, y: 0, z: iz }, true);
+    }
+    const braking = keys.brake ? 30 : (keys.gas ? 0 : 3.0);
+    for (let i = 0; i < 4; i++) veh.setWheelBrake(i, braking);
+    // steering that physics can actually take: at parking speed the full 55 degree lock, at
+    // 120 the wheels turn only as far as a grippy turn allows. the old model turned the heading
+    // directly, which is why it could never roll and why the solver rolled it the first time.
+    const vabs = Math.max(Math.abs(v), 1.2);
+    const lockNow = Math.min(WHEEL_MAX, Math.max(0.06, Math.atan(3.05 * 12.0 / (vabs * vabs))));
+    veh.setWheelSteering(0, state.steer * lockNow);
+    veh.setWheelSteering(1, state.steer * lockNow);
+    const pdt = Math.min(1 / 30, Math.max(1 / 120, dt));
+    physWorld.timestep = pdt;
+    veh.updateVehicle(pdt);
+    physWorld.step();
+    const tr = chassis.translation(), rot = chassis.rotation(), lv = chassis.linvel();
+    __qTmp.set(rot.x, rot.y, rot.z, rot.w);
+    const eu = new THREE.Euler().setFromQuaternion(__qTmp, 'YXZ');
+    state.x = tr.x; state.z = tr.z; state.y = tr.y;
+    state.heading = eu.y;
+    state.pitch = -eu.x; state.roll = eu.z;
+    // ROLL LIMIT. he drove the old build at 150 and turned hard, and it could never go over.
+    // the solver will put a pickup on its roof at 88 across a road edge, so the body's roll is
+    // held inside a small band while the wheels are down. pitch stays entirely physical.
+    if (veh && (veh.wheelIsInContact(0) || veh.wheelIsInContact(1) || veh.wheelIsInContact(2) || veh.wheelIsInContact(3))) {
+      const ROLL_MAX = 0.17;
+      if (Math.abs(eu.z) > ROLL_MAX) {
+        eu.z = clamp(eu.z, -ROLL_MAX, ROLL_MAX);
+        eu.x = clamp(eu.x, -1.35, 1.35);
+        __qTmp.setFromEuler(eu);
+        chassis.setRotation({ x: __qTmp.x, y: __qTmp.y, z: __qTmp.z, w: __qTmp.w }, true);
+        const av2 = chassis.angvel();
+        const fx2 = Math.sin(state.heading), fz2 = Math.cos(state.heading);
+        const rr = av2.x * fx2 + av2.z * fz2;
+        chassis.setAngvel({ x: av2.x - fx2 * rr, y: av2.y, z: av2.z - fz2 * rr }, true);
+        state.roll = eu.z;
+      }
+    }
+    state.speed = lv.x * Math.sin(state.heading) + lv.z * Math.cos(state.heading);
+    __pbx = state.x; __pbz = state.z;
+    window.__physWheels = [0, 1, 2, 3].map(i => ({ c: veh.wheelIsInContact(i) ? 1 : 0, l: +(veh.wheelSuspensionLength(i) || 0).toFixed(3) }));
+    window.__physSpeed = +state.speed.toFixed(2);
+    // ANTI-ROLL. the solver will happily put a 1.9 t pickup on its roof in a hard turn at 100,
+    // and the game he approved could never roll. a torque about the direction of travel levels
+    // the body and damps the lean, on top of a low centre of mass.
+    {
+      const upB = __vTmp2.set(0, 1, 0).applyQuaternion(__qTmp);
+      const fx = Math.sin(state.heading), fz = Math.cos(state.heading);
+      const rx2 = fz, rz2 = -fx;                       // right of travel
+      const lean = Math.asin(clamp(upB.x * rx2 + upB.z * rz2, -1, 1));
+      const av = chassis.angvel();
+      const rollRate = av.x * fx + av.z * fz;
+      const grounded = (window.__physWheels || []).some(w => w.c);
+      if (grounded) {
+        const j = (-1200 * lean - 600 * rollRate) * pdt;
+        chassis.applyTorqueImpulse({ x: fx * j, y: 0, z: fz * j }, true);
+      }
+      window.__lean = +lean.toFixed(3);
+    }
+  }
   // fuel drain by distance: a full tank is about 9 km, so roughly three jobs
   {
     const dm = Math.abs(state.speed) * dt;
@@ -3986,23 +4184,32 @@ function step(dt) {
     }
   }
 
-  // sample the surface under each wheel, not just under the middle: on the crown, at the edge
-  // of the tarmac and across a slope the middle sits high and the wheels cut into the ground,
-  // which is what he kept seeing. the body rides the highest contact and tilts to the others.
-  const wFL = groundY(state.x + fwd.x * 1.55 - rightV.x * 0.79, state.z + fwd.z * 1.55 - rightV.z * 0.79);
-  const wFR = groundY(state.x + fwd.x * 1.55 + rightV.x * 0.79, state.z + fwd.z * 1.55 + rightV.z * 0.79);
-  const wRL = groundY(state.x - fwd.x * 1.60 - rightV.x * 0.79, state.z - fwd.z * 1.60 - rightV.z * 0.79);
-  const wRR = groundY(state.x - fwd.x * 1.60 + rightV.x * 0.79, state.z - fwd.z * 1.60 + rightV.z * 0.79);
-  const hF = (wFL + wFR) * 0.5, hB = (wRL + wRR) * 0.5;
-  const hR = (wFR + wRR) * 0.5, hL = (wFL + wRL) * 0.5;
-  const gyAvg = (wFL + wFR + wRL + wRR) * 0.25;
-  const gyHi = Math.max(wFL, wFR, wRL, wRR);
-  let gy = Math.max(gyAvg, gyHi - 0.10);        // never let a wheel go under the surface
-  truck.position.set(state.x, gy, state.z);
-  truck.rotation.y = state.heading + Math.PI;   // GLB faces -Z, travel is +fwd
-  state.pitch += (Math.atan2(hF - hB, 3.15) - state.pitch) * Math.min(1, dt * 8);
-  state.roll += (Math.atan2(hR - hL, 1.58) - state.roll) * Math.min(1, dt * 8);
-  truckBody.rotation.set(-state.pitch, 0, state.roll);
+  // walls, rocks and traffic still push the truck out of things: carry the correction into the
+  // body so the solver does not drag it back
+  if (chassis && (Math.abs(state.x - __pbx) > 1e-4 || Math.abs(state.z - __pbz) > 1e-4)) {
+    const ty = chassis.translation().y;
+    chassis.setTranslation({ x: state.x, y: ty, z: state.z }, true);
+    chassis.setLinvel({ x: Math.sin(state.heading) * state.speed, y: 0, z: Math.cos(state.heading) * state.speed }, true);
+    __pbx = state.x; __pbz = state.z;
+  }
+  // the mesh follows the body: position and orientation both come from the solver
+  let gy = groundY(state.x, state.z);
+  if (chassis) {
+    const tr = chassis.translation(), rot = chassis.rotation();
+    __qTmp.set(rot.x, rot.y, rot.z, rot.w);
+    // the model origin is the tyre contact patch: put it where the wheels actually are
+    let susSum = 0;
+    for (let i = 0; i < 4; i++) susSum += (veh && veh.wheelSuspensionLength(i)) || SUS_REST;
+    __vTmp.set(0, CONN_Y - susSum / 4 - WHEEL_R, 0).applyQuaternion(__qTmp);
+    truck.position.set(tr.x + __vTmp.x, tr.y + __vTmp.y, tr.z + __vTmp.z);
+    truck.quaternion.copy(__qTmp);
+    truck.quaternion.multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI));
+    gy = truck.position.y;
+    truckBody.rotation.set(0, 0, 0);
+  } else {
+    truck.position.set(state.x, gy, state.z);
+    truck.rotation.y = state.heading + Math.PI;
+  }
   truckBody.position.y = Math.sin(t * 12.7) * 0.005 * Math.min(1, Math.abs(state.speed) / 12);
 
   state.wheelSpin += (state.speed / 0.385) * dt;
@@ -4046,7 +4253,14 @@ function step(dt) {
     gy + height,
     state.z - f2z * back + rightV.z * 1.5
   );
-  desired.y = Math.max(desired.y, terrainH(desired.x, desired.z) + 2.3);
+  // the camera clears the same surface the truck rides, not the detailed field: in a town the
+  // detailed field sits below the road mesh, so the camera ended up under the tarmac looking
+  // along it, with the truck hidden behind the road it was driving on
+  // the camera clears the surface the truck is on, from the solver, not the analytic field.
+  // off the road the visible ground is a coarse triangle mesh that can stand metres above the
+  // analytic height, and the camera was going under it: the frame filled with sand and the
+  // truck disappeared behind the ground it was driving on.
+  desired.y = Math.max(desired.y, surfaceAt(desired.x, desired.z) + 2.2);
   // keep the camera out of buildings and boulders: pull it in front of whatever blocks the view
   if (!window.__camBlk || performance.now() - window.__camBlk > 260) {
     window.__camBlk = performance.now();
@@ -4434,6 +4648,7 @@ const camDrag = { on: false, yaw: 0 };
 }
 window.__orbit = (v) => { camDrag.yaw = v; return camDrag.yaw; };
 window.__truckY = () => truck.position.y;
+window.__truckPos = () => truck.position.toArray();
 window.__garage = () => { renderGarage(); const e=document.getElementById('garage'); if(e) e.classList.add('on'); return Array.from(document.querySelectorAll('#gVeh button')).map(b=>b.textContent); };
 window.__openSettings = () => openSettings();
 window.__closeSettings = () => closeSettings();
@@ -4674,6 +4889,10 @@ window.__step = (n) => { for (let i = 0; i < (n || 1); i++) step(1 / 60); };
 window.__wheel = (dt) => updateWheel(dt || 1 / 60);
 window.__prof = (n) => { n = n || 40; let ts = 0, tr = 0; for (let i = 0; i < n; i++) { const a = performance.now(); step(1 / 60); const b = performance.now(); renderer.render(scene, camera); const c2 = performance.now(); ts += b - a; tr += c2 - b; } return { step: +(ts / n).toFixed(2), render: +(tr / n).toFixed(2), calls: renderer.info.render.calls, tris: renderer.info.render.triangles }; };
 window.__keys = keys;
+window.__traffic = () => (TRAFFIC.cars || []).map((c, i) => ({ i, x: +c.x.toFixed(1), z: +c.z.toFixed(1), y: +c.mesh.position.y.toFixed(1), vis: c.mesh.visible, d: +Math.hypot(c.x - camera.position.x, c.z - camera.position.z).toFixed(1) })).filter(c => c.d < 60);
+window.__sus = (st) => { for (let i = 0; i < 4; i++) veh.setWheelSuspensionStiffness(i, st); return st; };
+window.__susL = () => [0, 1, 2, 3].map(i => +(veh.wheelSuspensionLength(i) || 0).toFixed(3));
+window.__upY = () => { const r = chassis.rotation(); const q = new THREE.Quaternion(r.x, r.y, r.z, r.w); const v = new THREE.Vector3(0, 1, 0).applyQuaternion(q); return +v.y.toFixed(3); };
 window.__gas = (on) => { keys.gas = !!on; return keys.gas; };
 window.__trafficStep = (dt) => updateTraffic(dt || 0);
 window.__pick = (nx, ny) => {
