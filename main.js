@@ -188,6 +188,7 @@ const maxAniso = renderer.capabilities.getMaxAnisotropy();
 const scene = new THREE.Scene();
 window.__scene = scene;
 const camera = new THREE.PerspectiveCamera(58, innerWidth / innerHeight, 0.5, 20000);
+window.__cam = camera;
 
 // ============================================================ sun + sky
 const SUN_EL = 19.5 * Math.PI / 180, SUN_AZ = 236 * Math.PI / 180;
@@ -2349,6 +2350,37 @@ function minaret(g, x, z, rot, S) {
   return m;
 }
 
+const tarMat = new THREE.MeshStandardMaterial({ color: 0x2b2724, roughness: 0.9, side: THREE.DoubleSide });
+function tarmacStrip(i0, metres, halfW) {
+  // the street follows the ground: every vertex takes its own terrain height, otherwise a
+  // flat ribbon built on the smoothed centreline sinks under the bumps and shows only in patches
+  const j1 = Math.min(roadSamples.length - 2, i0 + 1);
+  const step = Math.hypot(roadSamples[j1].x - roadSamples[i0].x, roadSamples[j1].z - roadSamples[i0].z) || 1;
+  const span = Math.max(3, Math.round(metres / step));
+  const pos = [], idx = [];
+  let v = 0;
+  for (let k = -span; k <= span; k++) {
+    const i = Math.max(1, Math.min(roadSamples.length - 2, i0 + k));
+    const a2 = roadSamples[i - 1], b2 = roadSamples[i + 1];
+    const hd2 = Math.atan2(b2.x - a2.x, b2.z - a2.z);
+    const rx2 = Math.cos(hd2), rz2 = -Math.sin(hd2);
+    const lx = roadSamples[i].x - rx2 * halfW, lz = roadSamples[i].z - rz2 * halfW;
+    const wx = roadSamples[i].x + rx2 * halfW, wz = roadSamples[i].z + rz2 * halfW;
+    pos.push(lx, terrainH(lx, lz) + 0.10, lz);
+    pos.push(wx, terrainH(wx, wz) + 0.10, wz);
+    if (k > -span) idx.push(v - 2, v - 1, v, v - 1, v + 1, v);
+    v += 2;
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setIndex(idx);
+  geo.computeVertexNormals();
+  const m = new THREE.Mesh(geo, tarMat);
+  m.receiveShadow = true;
+  scene.add(m);
+  return m;
+}
+
 function buildTown(frac, size) {
   const i = Math.max(4, Math.min(roadSamples.length - 5, Math.floor(roadSamples.length * frac)));
   const a = roadSamples[i], b = roadSamples[i + 2];
@@ -2357,12 +2389,40 @@ function buildTown(frac, size) {
   const S = size || 1;
   const g = new THREE.Group();
   const at = (along, side) => [a.x + Math.sin(hd) * along + rx * side, a.z + Math.cos(hd) * along + rz * side];
-  // separate buildings on both sides of the road, each standing clear of its neighbour
-  for (let k = 0; k < 12; k++) {
-    const along = -92 + k * 16.5 + (rand() - 0.5) * 4;
-    const side = (k % 2 === 0 ? 1 : -1) * (15 + rand() * 21);
-    const [x, z] = at(along, side);
-    block(g, x, z, hd + (rand() - 0.5) * 0.22, S * (0.85 + rand() * 0.35), -Math.sign(side));
+
+  // the street: two tight rows of houses, facades close to the shoulder, a courtyard
+  // wall in nearly every gap so the frontage reads as one continuous built wall
+  for (const sd of [1, -1]) {
+    let prev = null;
+    for (let k = 0; k < 19; k++) {
+      const along = -100 + k * 10.6 + (rand() - 0.5) * 1.7;
+      const side = sd * (12.4 + rand() * 2.4);
+      const [x, z] = at(along, side);
+      block(g, x, z, hd + (rand() - 0.5) * 0.10, S * (1.02 + rand() * 0.30), -sd);
+      if (prev) {
+        const gap = Math.hypot(x - prev[0], z - prev[1]);
+        if (gap > 1.2 && rand() < 0.86) {
+          const mx = (x + prev[0]) / 2, mz = (z + prev[1]) / 2;
+          const len = gap - 4.4 * S;
+          if (len > 0.8) {
+            const y0 = terrainH(mx, mz);
+            const wall = box(0.34, 1.85 * S, len, mudMat2, mx, y0 + 0.92 * S, mz);
+            wall.rotation.y = Math.atan2(x - prev[0], z - prev[1]);
+            g.add(wall);
+          }
+        }
+      }
+      prev = [x, z];
+    }
+  }
+  // a second row set back behind the frontage so the town has depth behind the street
+  for (const sd of [1, -1]) {
+    for (let k = 0; k < 14; k++) {
+      const along = -98 + k * 14.6 + (rand() - 0.5) * 3.2;
+      const side = sd * (24 + rand() * 11);
+      const [x, z] = at(along, side);
+      block(g, x, z, hd + (rand() - 0.5) * 0.45, S * (0.85 + rand() * 0.32), rand() < 0.5 ? 1 : -1);
+    }
   }
   // the mosque: one hall set back, and the minaret beside it
   {
@@ -2372,33 +2432,46 @@ function buildTown(frac, size) {
     minaret(g, mx, mz, hd - 0.18, S * 1.1);
   }
   // a few round huts further back
-  for (let k = 0; k < 7; k++) {
-    const along = -70 + rand() * 140;
-    const side = (rand() < 0.5 ? 1 : -1) * (36 + rand() * 26);
+  for (let k = 0; k < 12; k++) {
+    const along = -78 + rand() * 156;
+    const side = (rand() < 0.5 ? 1 : -1) * (38 + rand() * 24);
     const [x, z] = at(along, side);
     hut(g, x, z, S * (0.85 + rand() * 0.3));
   }
-  // market strip along one shoulder
-  for (let k = 0; k < 6; k++) {
-    const along = -34 + k * 11.5 + (rand() - 0.5) * 2.4;
-    const [x, z] = at(along, 9.5 + rand() * 1.6);
-    stall(g, x, z, hd + (rand() - 0.5) * 0.35, S);
+  // market: two tight rows of stalls facing each other across a walking lane
+  for (let k = 0; k < 14; k++) {
+    const along = -34 + k * 5.7 + (rand() - 0.5) * 1.0;
+    const [x, z] = at(along, 9.7 + rand() * 0.7);
+    stall(g, x, z, hd + Math.PI / 2 + (rand() - 0.5) * 0.22, S);
   }
-  // shops facing the street on the far shoulder
-  for (let k = 0; k < 4; k++) {
-    const along = -44 + k * 22 + (rand() - 0.5) * 5;
-    const [x, z] = at(along, -(11 + rand() * 3));
-    shop(g, x, z, hd + Math.PI + (rand() - 0.5) * 0.2, S * (0.9 + rand() * 0.25));
+  for (let k = 0; k < 11; k++) {
+    const along = -28 + k * 7.2 + (rand() - 0.5) * 1.5;
+    const [x, z] = at(along, 16.4 + rand() * 1.4);
+    stall(g, x, z, hd - Math.PI / 2 + (rand() - 0.5) * 0.22, S);
   }
-  // petrol station on the other shoulder
+  // shops with awnings facing the street on the other shoulder
+  for (let k = 0; k < 9; k++) {
+    const along = -46 + k * 11.6 + (rand() - 0.5) * 2.6;
+    const [x, z] = at(along, -(10.6 + rand() * 1.8));
+    shop(g, x, z, hd + Math.PI + (rand() - 0.5) * 0.16, S * (0.9 + rand() * 0.22));
+  }
+  // the three big towns have a tarmac street through them; the north stays dirt
   {
-    const [x, z] = at(46, -22);
+    const paved = Math.abs(frac - 0.985) < 0.01 || Math.abs(frac - 0.62) < 0.01 || Math.abs(frac - 0.865) < 0.01;
+    if (paved) tarmacStrip(i, 150, 5.4);
+  }
+  // petrol station out past the market
+  {
+    const [x, z] = at(64, -19);
     petrolStation(g, x, z, hd + Math.PI / 2);
   }
-  // people: at the stalls, at the pump, walking the shoulder
-  for (let k = 0; k < 26; k++) {
-    const along = -56 + rand() * 120;
-    const side = (rand() - 0.5) * 30;
+  // people: packed in the market lane, along the shoulders, by the shops. none in the lane itself
+  for (let k = 0; k < 66; k++) {
+    const r = rand();
+    let along, side;
+    if (r < 0.58) { along = -36 + rand() * 84; side = 8.2 + rand() * 9.4; }
+    else if (r < 0.82) { along = -92 + rand() * 186; side = (rand() < 0.5 ? 1 : -1) * (7.4 + rand() * 1.6); }
+    else { along = -48 + rand() * 98; side = -(8.2 + rand() * 5.5); }
     const [x, z] = at(along, side);
     person(g, x, z, 0.95 + rand() * 0.16);
   }
@@ -2408,6 +2481,11 @@ function buildTown(frac, size) {
   (window.__townGroups = window.__townGroups || []).push(g);
   return g;
 }
+window.__roadAt = (frac) => {
+  const i = Math.max(4, Math.min(roadSamples.length - 5, Math.floor(roadSamples.length * frac)));
+  const a = roadSamples[i], b = roadSamples[i + 2];
+  return { i, x: a.x, z: a.z, y: a.y, hd: Math.atan2(b.x - a.x, b.z - a.z), surf: a.surf };
+};
 buildTown(0.865, 1.30);
 buildTown(0.62, 1.30);
 for (const tf of [0.030, 0.160, 0.355, 0.720, 0.985]) buildTown(tf, 1.05);
