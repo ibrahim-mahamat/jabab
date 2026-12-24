@@ -67,16 +67,31 @@
     #shop{left:230px;top:calc(env(safe-area-inset-top) + 10px);flex-direction:row;gap:5px}
     #shop button{font-size:10px;padding:5px 8px;border-radius:7px;line-height:1.1}
   }
-  #job{position:absolute;top:calc(env(safe-area-inset-top) + 12px);left:14px;min-width:206px;
-    background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:9px 11px 10px;
+  #nav{position:absolute;top:calc(env(safe-area-inset-top) + 6px);left:50%;transform:translateX(-50%);
+    display:flex;align-items:center;gap:7px;padding:5px 11px 5px 9px;border-radius:999px;
+    background:rgba(18,14,11,.62);border:1px solid var(--line);backdrop-filter:blur(8px);
+    font-size:12px;color:var(--ink);font-variant-numeric:tabular-nums}
+  #navNeedle{display:block;transition:transform .08s linear}
+  #mini{position:absolute;top:calc(env(safe-area-inset-top) + 44px);right:12px;width:118px;height:118px;
+    border-radius:12px;border:1px solid var(--line);background:rgba(14,11,9,.55);pointer-events:auto}
+  #mapovl{position:fixed;inset:0;z-index:70;display:none;align-items:center;justify-content:center;
+    background:rgba(8,6,4,.72);backdrop-filter:blur(5px);padding:14px}
+  #mapovl.on{display:flex}
+  #mapovl .msheet{background:rgba(20,15,11,.96);border:1px solid var(--line);border-radius:16px;padding:10px 12px 12px;
+    box-shadow:0 24px 70px rgba(0,0,0,.6);max-width:96vw;max-height:92vh}
+  #mapovl .mhead{display:flex;align-items:center;justify-content:space-between;margin-bottom:8px}
+  #mapovl .mhead b{font-size:14px}
+  #bigmap{display:block;width:min(80vw,600px);height:auto;border-radius:10px}
+  #job{position:absolute;top:calc(env(safe-area-inset-top) + 10px);left:12px;min-width:150px;
+    background:var(--panel);border:1px solid var(--line);border-radius:11px;padding:6px 8px 7px;
     backdrop-filter:blur(9px);line-height:1.25;text-shadow:0 1px 8px rgba(0,0,0,.6)}
-  #job .jr{display:flex;align-items:baseline;gap:7px;justify-content:space-between;font-size:11.5px}
-  #job .jl{color:var(--dim);font-size:10px;letter-spacing:.1em}
+  #job .jr{display:flex;align-items:baseline;gap:5px;justify-content:space-between;font-size:9.5px}
+  #job .jl{color:var(--dim);font-size:8px;letter-spacing:.06em}
   #job b{font-weight:700}
-  #job #money{color:var(--accent);font-size:17px;font-weight:800;font-variant-numeric:tabular-nums}
+  #job #money{color:var(--accent);font-size:13px;font-weight:800;font-variant-numeric:tabular-nums}
   #job .cur{color:var(--dim);font-size:10px}
   #job .late{color:#e2705a}
-  #job .fbar{margin:6px 0 2px;height:6px;border-radius:2px;background:rgba(255,255,255,.13);overflow:hidden}
+  #job .fbar{margin:4px 0 1px;height:4px;border-radius:2px;background:rgba(255,255,255,.13);overflow:hidden}
   #job .fbar i{display:block;height:100%;width:100%;background:var(--accent);transition:width .25s}
   #shop{position:absolute;top:calc(env(safe-area-inset-top) + 12px);left:230px;display:none;flex-direction:column;gap:7px}
   #shop.on{display:flex}
@@ -167,6 +182,10 @@
     <button id="openGarage">الكراج</button>
     <button id="openSettings">⚙</button>
   </div>
+  <div id="nav"><svg id="navNeedle" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+      <path d="M12 2 L19 21 L12 16.6 L5 21 Z" fill="#f0b64a" stroke="rgba(0,0,0,.35)" stroke-width="1"/>
+    </svg><span id="navDist">—</span></div>
+  <canvas id="mini" width="264" height="264" aria-label="خريطة"></canvas>
   <div id="toast"></div>
   <div id="gearNum">1</div>
   <div class="hint" id="hint">لف الطارة يمين أو يسار — الطريق قدامك</div>
@@ -222,6 +241,10 @@
 
     </div>
   </div>
+</div>
+<div id="mapovl">
+  <div class="msheet"><div class="mhead"><b>الخريطة</b><button class="x" id="mclose">✕</button></div>
+    <canvas id="bigmap" width="1200" height="600"></canvas></div>
 </div>
 <div id="rotate">
   <svg width="72" height="72" viewBox="0 0 24 24" fill="none" stroke="#f0b64a" stroke-width="1.4">
