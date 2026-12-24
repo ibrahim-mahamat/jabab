@@ -1205,13 +1205,34 @@ function makeRoadTexture() {
     const w = 256, h = 1024, cv = document.createElement('canvas');
     cv.width = w; cv.height = h;
     const g = cv.getContext('2d');
-    g.fillStyle = '#151517'; g.fillRect(0, 0, w, h);
+    // weathered Chadian tarmac, not fresh blacktop. #151517 read as a black object at a
+    // glancing angle up close: at midday, dust-ground asphalt is a mid grey-brown, and the
+    // aggregate has to be visible or the road has no surface at all near the camera.
+    g.fillStyle = '#34343a'; g.fillRect(0, 0, w, h);
     const img = g.getImageData(0, 0, w, h), d = img.data;
     for (let i = 0; i < d.length; i += 4) {
-      const n = (Math.random() - 0.5) * 11;
-      d[i] += n; d[i + 1] += n; d[i + 2] += n * 0.95;
+      const n = (Math.random() - 0.5) * 20;
+      d[i] += n; d[i + 1] += n; d[i + 2] += n * 0.94;
     }
     g.putImageData(img, 0, 0);
+    // broad mottling: sun-bleached patches and damp-looking darker ones, so the surface has
+    // some scale to it between the camera and the horizon
+    for (let i = 0; i < 26; i++) {
+      const bw = 40 + Math.random() * 140, bh = 60 + Math.random() * 320;
+      const bx = Math.random() * (w - bw), by = Math.random() * (h - bh);
+      const gr2 = g.createRadialGradient(bx + bw / 2, by + bh / 2, 4, bx + bw / 2, by + bh / 2, Math.max(bw, bh) * 0.6);
+      const dark = Math.random() < 0.5;
+      gr2.addColorStop(0, dark ? 'rgba(34,34,40,0.30)' : 'rgba(126,120,112,0.16)');
+      gr2.addColorStop(1, 'rgba(0,0,0,0)');
+      g.fillStyle = gr2; g.fillRect(bx, by, bw, bh);
+    }
+    // aggregate: the chips are what the eye reads at two metres
+    for (let i = 0; i < 2600; i++) {
+      const px = Math.random() * w, py = Math.random() * h, pr = 0.5 + Math.random() * 1.5;
+      const v = 96 + Math.random() * 86;
+      g.fillStyle = 'rgba(' + (v | 0) + ',' + ((v * 0.98) | 0) + ',' + ((v * 0.94) | 0) + ',' + (0.30 + Math.random() * 0.4) + ')';
+      g.beginPath(); g.arc(px, py, pr, 0, 7); g.fill();
+    }
     for (const cx of [w * 0.30, w * 0.70]) {
       const grad = g.createLinearGradient(cx - 34, 0, cx + 34, 0);
       grad.addColorStop(0, 'rgba(58,58,60,0)');
@@ -1467,6 +1488,15 @@ const grassField = (() => {
 let grassAnchorX = (roadSamples[6] || { x: 0 }).x, grassAnchorZ = (roadSamples[6] || { z: 0 }).z;
 const ROCKS = [];
 window.__rocks = ROCKS;
+window.__rockAudit = () => {
+  let bad = 0, worst = 1e9, at = null;
+  for (const r of ROCKS) {
+    const d = roadDistance(r.x, r.z).d - (r.r || 0);
+    if (d < worst) { worst = d; at = [Math.round(r.x), Math.round(r.z), +(r.r || 0).toFixed(2)]; }
+    if (d < 2.6) bad++;
+  }
+  return { n: ROCKS.length, insideCorridor: bad, worstClearance: +worst.toFixed(2), worstAt: at };
+};
 const SCATTERK = 2;
 function scatter(geo, mat, count, minRoad, sMin, sMax, cast, skipCanyon) {
   count = Math.round(count * SCATTERK);
@@ -1480,6 +1510,11 @@ function scatter(geo, mat, count, minRoad, sMin, sMax, cast, skipCanyon) {
     while (roadDistance(x, z).d < minRoad && tries < 20);
     if (skipCanyon && z < 700 * KS && z > 80 * KS) continue;
     const y = terrainH(x, z), s = sMin + rand() * (sMax - sMin);
+    // THE CORRIDOR IS EMPTY OF LOOSE THINGS. the retry loop above gives up after 20 tries and
+    // used to place the stone anyway, which is how a 1.3 m boulder ended up 1.5 m from the
+    // centreline in the driving lane. the rule is enforced here, after the size is known, so a
+    // large stone needs more clearance than a pebble and no change upstream can put one back.
+    if (roadDistance(x, z).d < Math.max(minRoad, s * 1.35 + 3.4)) continue;
     p.set(x, y, z);
     q.setFromAxisAngle(up, rand() * 6.283);
     sc.set(s * (0.85 + rand() * 0.4), s * (0.55 + rand() * 0.55), s * (0.85 + rand() * 0.4));
