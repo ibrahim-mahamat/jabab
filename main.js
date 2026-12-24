@@ -2365,12 +2365,71 @@ function buildTown(frac, size) {
   }
   scene.add(g);
   window.__towns = (window.__towns || []).concat([[Math.round(a.x), Math.round(a.z)]]);
-  scene.add(g);
+  (window.__townGroups = window.__townGroups || []).push(g);
   return g;
 }
 buildTown(0.865, 1.30);
 buildTown(0.62, 1.30);
 for (const tf of [0.030, 0.160, 0.355, 0.720, 0.985]) buildTown(tf, 1.05);
+
+// ============================================================ solid world
+// buildings and trees are walls: a 26 m bucket grid so the per-step test only
+// looks at what is actually beside the truck
+const SOLIDS = (() => {
+  const CELL = 26, cells = new Map();
+  const kk = (cx, cz) => cx * 10007 + cz;
+  const put = (x, z, item) => {
+    const k = kk(Math.floor(x / CELL), Math.floor(z / CELL));
+    let a = cells.get(k); if (!a) cells.set(k, a = []);
+    a.push(item);
+  };
+  const box3 = new THREE.Box3();
+  let nBox = 0, nTree = 0;
+  (window.__townGroups || []).forEach(g => {
+    g.children.forEach(ch => {
+      box3.setFromObject(ch);
+      if (!isFinite(box3.min.x) || !isFinite(box3.max.x)) return;
+      const sx = box3.max.x - box3.min.x, sz = box3.max.z - box3.min.z;
+      if (Math.min(sx, sz) < 1.1) return;              // people and small props are not walls
+      const b = { x: (box3.min.x + box3.max.x) / 2, z: (box3.min.z + box3.max.z) / 2, hx: sx / 2, hz: sz / 2, box: true };
+      nBox++;
+      for (let cx = Math.floor((b.x - b.hx) / CELL); cx <= Math.floor((b.x + b.hx) / CELL); cx++)
+        for (let cz = Math.floor((b.z - b.hz) / CELL); cz <= Math.floor((b.z + b.hz) / CELL); cz++) {
+          const k = kk(cx, cz); let a = cells.get(k); if (!a) cells.set(k, a = []);
+          if (a.indexOf(b) < 0) a.push(b);
+        }
+    });
+  });
+  (window.__vegSpots || []).forEach(sp => {
+    const r = Math.max(0.6, Math.min(1.15, sp[3] * 0.12));
+    put(sp[0], sp[1], { x: sp[0], z: sp[1], r: r });
+    nTree++;
+  });
+  window.__solids = { cells, kk, CELL, nBox, nTree };
+  return window.__solids;
+})();
+
+function solidHit(px, pz, rad) {
+  const CELL = SOLIDS.CELL;
+  const cx = Math.floor(px / CELL), cz = Math.floor(pz / CELL);
+  for (let ix = cx - 1; ix <= cx + 1; ix++) for (let iz = cz - 1; iz <= cz + 1; iz++) {
+    const a = SOLIDS.cells.get(SOLIDS.kk(ix, iz)); if (!a) continue;
+    for (let i = 0; i < a.length; i++) {
+      const o = a[i];
+      if (o.box) {
+        const qx = Math.max(o.x - o.hx, Math.min(px, o.x + o.hx));
+        const qz = Math.max(o.z - o.hz, Math.min(pz, o.z + o.hz));
+        const dx = px - qx, dz = pz - qz;
+        if (dx * dx + dz * dz < rad * rad) return { o, qx: qx, qz: qz, dx: dx, dz: dz, inside: (px === qx && pz === qz) };
+      } else {
+        const dx = px - o.x, dz = pz - o.z, need = o.r + rad;
+        if (dx * dx + dz * dz < need * need) return { o, qx: o.x, qz: o.z, dx: dx, dz: dz, inside: false };
+      }
+    }
+  }
+  return null;
+}
+
 
 // ============================================================ dust
 const dust = (() => {
@@ -3045,6 +3104,32 @@ function step(dt) {
       state.z = rk.z + nz * need;
       state.speed = state.speed > 0 ? Math.min(state.speed * 0.20, 2.2) : Math.max(state.speed, -1.2);
       window.__hitRock = (window.__hitRock || 0) + 1;
+    }
+  }
+  // walls: nothing drives through a building or a tree
+  if (state.speed) {
+    const segX = fwd.x * state.speed * dt, segZ = fwd.z * state.speed * dt;
+    const segLen = Math.hypot(segX, segZ);
+    const px0 = state.x - segX, pz0 = state.z - segZ;
+    const nS = Math.min(6, Math.max(1, Math.ceil(segLen / 0.9)));
+    for (let si = 1; si <= nS; si++) {
+      const tx = px0 + segX * (si / nS), tz = pz0 + segZ * (si / nS);
+      const hit = solidHit(tx, tz, 1.05);
+      if (!hit) continue;
+      if (hit.inside) {
+        const ox = (hit.o.hx + 1.05) - Math.abs(tx - hit.o.x);
+        const oz = (hit.o.hz + 1.05) - Math.abs(tz - hit.o.z);
+        if (ox < oz) state.x = hit.o.x + (tx - hit.o.x >= 0 ? 1 : -1) * (hit.o.hx + 1.05);
+        else state.z = hit.o.z + (tz - hit.o.z >= 0 ? 1 : -1) * (hit.o.hz + 1.05);
+      } else {
+        const d = Math.hypot(hit.dx, hit.dz) || 0.001;
+        const need = hit.o.box ? 1.05 : hit.o.r + 1.05;
+        state.x = hit.qx + (hit.dx / d) * need;
+        state.z = hit.qz + (hit.dz / d) * need;
+      }
+      state.speed = state.speed > 0 ? Math.min(state.speed * 0.12, 1.6) : Math.max(state.speed, -1.0);
+      window.__hitWall = (window.__hitWall || 0) + 1;
+      break;
     }
   }
   updateGame(dt);
