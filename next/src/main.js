@@ -9,7 +9,7 @@ import { buildTown } from './world/town.js';
 import { buildScatter } from './world/scatter.js';
 import { buildTraffic } from './world/traffic.js';
 import { roadAt, ROAD_HALF } from './world/road.js';
-import { buildHilux } from './vehicle/hilux.js';
+import { buildHilux } from './vehicle/hilux.js?v=20261224c';
 import { createAudio } from './audio.js';
 import { createRadio } from './radio.js';
 import { roadDistance } from './world/road.js';
@@ -30,7 +30,14 @@ renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 document.body.appendChild(renderer.domElement);
 
 const scene = new THREE.Scene();
-const camera = new THREE.PerspectiveCamera(62, innerWidth / innerHeight, 0.3, 9000);
+// field of view follows the screen shape: a portrait phone would otherwise see a keyhole,
+// with the cab filling the screen. the vertical fov widens as the screen gets taller.
+function fovFor(aspect) {
+  const target = 2 * Math.atan(Math.tan((62 * Math.PI / 180) / 2) * 1.9);   // the landscape horizontal
+  const v = 2 * Math.atan(Math.tan(target / 2) / Math.max(0.4, aspect));
+  return Math.max(62, Math.min(78, v * 180 / Math.PI));
+}
+const camera = new THREE.PerspectiveCamera(fovFor(innerWidth / innerHeight), innerWidth / innerHeight, 0.3, 9000);
 
 // ---------------------------------------------------------------- light
 // Chad at 58 degrees of sun: hot, high, pale. exposure stays under the clip so the sand keeps
@@ -225,7 +232,6 @@ document.getElementById('bRadio')?.addEventListener('click', () => {
 document.getElementById('fstart')?.addEventListener('click', () => audio.start());
 document.getElementById('bCam')?.addEventListener('click', () => { cockpit = !cockpit; });
 document.getElementById('bHorn')?.addEventListener('touchstart', e => { e.preventDefault(); audio.start(); audio.horn(true); });
-document.getElementById('bCam')?.addEventListener('click', () => { cockpit = !cockpit; });
 document.getElementById('bHorn')?.addEventListener('touchend', () => audio.horn(false));
 addEventListener('keydown', e => { if (e.code === 'KeyH') { audio.start(); audio.horn(true); } });
 addEventListener('keyup', e => { if (e.code === 'KeyH') audio.horn(false); });
@@ -316,8 +322,9 @@ function updateCamera(dt) {
   if (_ws) _ws.visible = !cockpit;
   if (cockpit) {
     const q = hilux.group.quaternion;
-    const eye = new THREE.Vector3(0.34, 0.64, 0.05).applyQuaternion(q).add(hilux.group.position);
-    const look = new THREE.Vector3(0.34, 0.54, 20).applyQuaternion(q).add(hilux.group.position);
+    const tall = camera.aspect < 1;
+    const eye = new THREE.Vector3(0.34, tall ? 0.78 : 0.64, tall ? 0.30 : 0.05).applyQuaternion(q).add(hilux.group.position);
+    const look = new THREE.Vector3(0.34, tall ? 0.50 : 0.54, 20).applyQuaternion(q).add(hilux.group.position);
     camera.position.copy(eye);
     camera.lookAt(look);
     return;
@@ -401,6 +408,7 @@ frame();
 
 addEventListener('resize', () => {
   camera.aspect = innerWidth / innerHeight;
+  camera.fov = fovFor(camera.aspect);
   camera.updateProjectionMatrix();
   renderer.setSize(innerWidth, innerHeight);
 });
