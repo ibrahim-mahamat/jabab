@@ -237,7 +237,7 @@ renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 2));
 renderer.setSize(innerWidth, innerHeight);
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
-renderer.toneMappingExposure = 1.18;
+renderer.toneMappingExposure = 0.92;
 renderer.setClearColor(0xe8d3b6, 1);
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -304,7 +304,7 @@ if (new URLSearchParams(location.search).has('nosky')) sky.visible = false;
 
 scene.fog = new THREE.FogExp2(0xcdb58f, 0.00009);
 
-const sun = new THREE.DirectionalLight(0xffd0a0, 3.35);
+const sun = new THREE.DirectionalLight(0xffd0a0, 4.20);
 sun.castShadow = true;
 const SM = CAPMODE ? 1024 : 4096;
 sun.shadow.mapSize.set(SM, SM);
@@ -851,12 +851,12 @@ function buildTerrainGrid(gridN, size, hArr, colorSrc, roadFlatten, detailScale,
         float crust = smoothstep(0.46, 0.74, texture2D(uDetail, vWPos.xz * 0.0090 + vec2(0.21, 0.63)).r);
         float damp = smoothstep(0.55, 0.30, texture2D(uDetail, vWPos.xz * 0.0075 + vec2(0.71, 0.19)).g);
         float luma = dot(base, vec3(0.299, 0.587, 0.114));
-        base = vec3(0.41, 0.30, 0.21) * (0.55 + 0.85 * luma);
+        base = vec3(0.41, 0.30, 0.21) * (0.42 + 0.62 * luma);
         // the band has to be laid down AFTER the palette collapse above, or the single brown
         // hue it writes overwrites it and the whole 18 000 m drive reads as one colour.
         {
-          vec3 northSoil = vec3(0.700, 0.585, 0.410);
-          vec3 southSoil = vec3(0.300, 0.292, 0.180);
+          vec3 northSoil = vec3(0.640, 0.530, 0.370);
+          vec3 southSoil = vec3(0.315, 0.295, 0.185);
           vec3 bandC = mix(vec3(0.470, 0.330, 0.215), northSoil, latN);
           bandC = mix(bandC, southSoil, latS);
           base = mix(base, bandC * (0.55 + 0.85 * luma), 0.72);
@@ -866,7 +866,7 @@ function buildTerrainGrid(gridN, size, hArr, colorSrc, roadFlatten, detailScale,
           vec3 regC = vec3(0.0);
           float wt = 0.0;
           if (vReg.x > 0.001) { regC += vec3(0.235, 0.212, 0.196) * vReg.x; wt += vReg.x; }
-          if (sandM > 0.001) { regC += vec3(0.665, 0.545, 0.415) * sandM; wt += sandM; }
+          if (sandM > 0.001) { regC += vec3(0.575, 0.462, 0.342) * sandM; wt += sandM; }
           if (vReg.z > 0.001) { regC += vec3(0.33, 0.32, 0.20) * vReg.z; wt += vReg.z; }
           if (wt > 0.001) base = mix(base, (regC / wt) * (0.55 + 0.85 * luma), rw * 0.92);
           if (vReg.x > 0.001) base = mix(base, vec3(0.245, 0.222, 0.205) * (0.80 + 0.40 * luma), vReg.x * 0.55);
@@ -876,7 +876,7 @@ function buildTerrainGrid(gridN, size, hArr, colorSrc, roadFlatten, detailScale,
         if (sandM > 0.001) {
           vec3 s1 = texture2D(uSand, vWPos.xz * 0.075).rgb;
           vec3 s2 = texture2D(uSand, vWPos.xz * 0.021 + vec2(0.41, 0.63)).rgb;
-          vec3 sandCol = mix(s1, s2, 0.45) * vec3(1.16, 1.00, 0.82);
+          vec3 sandCol = mix(s1, s2, 0.45) * vec3(0.98, 0.855, 0.70);
           sandCol *= 0.94 + 0.10 * texture2D(uDetail, vWPos.xz * 0.004).r;
           base = mix(base, sandCol, clamp(sandM * 1.45, 0.0, 1.0));
           base.b *= 0.95;
@@ -886,8 +886,9 @@ function buildTerrainGrid(gridN, size, hArr, colorSrc, roadFlatten, detailScale,
         base = mix(base, base * vec3(1.04, 1.00, 0.94), crust * 0.30 * crustK);
         base = mix(base, base * vec3(0.78, 0.72, 0.68), damp * 0.60);
         vec3 fadeC = mix(vec3(0.56, 0.44, 0.30), vec3(0.72, 0.57, 0.38), sandM);
-        fadeC = mix(fadeC, vec3(0.76, 0.64, 0.46), latN * 0.85);
-        fadeC = mix(fadeC, vec3(0.40, 0.39, 0.26), latS * 0.85);
+        fadeC = mix(fadeC, vec3(0.70, 0.585, 0.42), latN * 0.85);
+        fadeC = mix(fadeC, vec3(0.45, 0.37, 0.25), smoothstep(0.10, 0.55, latS) * 0.85);
+        fadeC = mix(fadeC, vec3(0.40, 0.39, 0.26), smoothstep(0.45, 0.95, latS) * 0.85);
         base = mix(base, fadeC, smoothstep(85.0, 360.0, length(vViewPosition)) * mix(0.34, 0.46, sandM));
         float dA = texture2D(uDetail, vWPos.xz * 0.0055).r;
         float dB = texture2D(uDetail, vWPos.xz * 0.031).g;
@@ -931,8 +932,11 @@ function buildTerrainGrid(gridN, size, hArr, colorSrc, roadFlatten, detailScale,
         // ground meshes are built with rock:true, so that line is what was flattening the
         // latitude band even after it was applied. the band goes back on top of it here.
         {
-          vec3 band2 = mix(vec3(0.470, 0.330, 0.215), vec3(0.700, 0.585, 0.410), latN);
-          band2 = mix(band2, vec3(0.300, 0.292, 0.180), latS);
+          vec3 band2 = mix(vec3(0.470, 0.330, 0.215), vec3(0.640, 0.530, 0.370), latN);
+          // a warm dust stage between the desert and the green, so the drive does not jump
+          // straight from bleached sand into savannah
+          band2 = mix(band2, vec3(0.430, 0.345, 0.228), smoothstep(0.10, 0.55, latS));
+          band2 = mix(band2, vec3(0.315, 0.295, 0.185), smoothstep(0.45, 0.95, latS));
           base = mix(base, band2 * (0.55 + 0.85 * luma), 0.66);
         }
         diffuseColor.rgb *= base;
