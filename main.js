@@ -2271,9 +2271,21 @@ function block(g, x, z, rot, S, facing) {
     const cut = (ax, sg, u, y, w, h, leaf) => {
       if (ax === 'x') {
         const xf = sg * (W / 2);
-        b.add(box(0.12, h + 0.20, w + 0.22, mudMat2, xf + sg * 0.06, y, u));
-        b.add(box(0.07, h, w, dark, xf + sg * 0.135, y, u));
-        if (leaf) b.add(box(0.07, h - 0.14, w - 0.14, woodMat, xf + sg * 0.150, y - 0.02, u));
+        if (leaf) {
+          // a door is not a panel on the wall: a dark opening, two leaves set back inside it,
+          // a mud surround standing proud on all four sides, and a worn sill at the foot
+          b.add(box(0.05, h + 0.02, w + 0.02, dark, xf + sg * 0.025, y, u));
+          const lw = (w - 0.13) / 2 - 0.02, lx = xf + sg * 0.050;
+          b.add(box(0.05, h - 0.09, lw, woodMat, lx, y - 0.03, u - lw / 2 - 0.025));
+          b.add(box(0.05, h - 0.09, lw, woodMat, lx, y - 0.03, u + lw / 2 + 0.025));
+          b.add(box(0.15, 0.15, w + 0.40, mudMat2, xf + sg * 0.075, y + h / 2 + 0.06, u));
+          b.add(box(0.15, h + 0.12, 0.14, mudMat2, xf + sg * 0.075, y + 0.02, u - w / 2 - 0.13));
+          b.add(box(0.15, h + 0.12, 0.14, mudMat2, xf + sg * 0.075, y + 0.02, u + w / 2 + 0.13));
+          b.add(box(0.24, 0.16, w + 0.40, mudMat2, xf + sg * 0.11, y - h / 2 + 0.05, u));
+        } else {
+          b.add(box(0.12, h + 0.20, w + 0.22, mudMat2, xf + sg * 0.06, y, u));
+          b.add(box(0.07, h, w, dark, xf + sg * 0.135, y, u));
+        }
       } else {
         const zf = sg * (D / 2);
         b.add(box(w + 0.22, h + 0.20, 0.12, mudMat2, u, y, zf + sg * 0.06));
@@ -2352,11 +2364,13 @@ function minaret(g, x, z, rot, S) {
 
 const tarMat = new THREE.MeshStandardMaterial({ color: 0x2b2724, roughness: 0.9, side: THREE.DoubleSide });
 function tarmacStrip(i0, metres, halfW) {
-  // the street follows the ground: every vertex takes its own terrain height, otherwise a
-  // flat ribbon built on the smoothed centreline sinks under the bumps and shows only in patches
+  // a street is flush with the ground it runs through. The surface is one level per
+  // cross-section (the centre's ground height) and its edges ramp down onto the terrain,
+  // so no lip stands above the tarmac and no trench is cut beside it.
   const j1 = Math.min(roadSamples.length - 2, i0 + 1);
   const step = Math.hypot(roadSamples[j1].x - roadSamples[i0].x, roadSamples[j1].z - roadSamples[i0].z) || 1;
   const span = Math.max(3, Math.round(metres / step));
+  const SK = 2.6;                      // shoulder ramp width
   const pos = [], idx = [];
   let v = 0;
   for (let k = -span; k <= span; k++) {
@@ -2364,12 +2378,21 @@ function tarmacStrip(i0, metres, halfW) {
     const a2 = roadSamples[i - 1], b2 = roadSamples[i + 1];
     const hd2 = Math.atan2(b2.x - a2.x, b2.z - a2.z);
     const rx2 = Math.cos(hd2), rz2 = -Math.sin(hd2);
-    const lx = roadSamples[i].x - rx2 * halfW, lz = roadSamples[i].z - rz2 * halfW;
-    const wx = roadSamples[i].x + rx2 * halfW, wz = roadSamples[i].z + rz2 * halfW;
-    pos.push(lx, terrainH(lx, lz) + 0.10, lz);
-    pos.push(wx, terrainH(wx, wz) + 0.10, wz);
-    if (k > -span) idx.push(v - 2, v - 1, v, v - 1, v + 1, v);
-    v += 2;
+    const cx = roadSamples[i].x, cz = roadSamples[i].z;
+    const cy = terrainH(cx, cz) + 0.07;
+    for (const sg of [-1, 1]) {
+      const ox = cx + rx2 * sg * (halfW + SK), oz = cz + rz2 * sg * (halfW + SK);
+      const ex = cx + rx2 * sg * halfW, ez = cz + rz2 * sg * halfW;
+      pos.push(ox, terrainH(ox, oz) + 0.015, oz);   // outer edge sits on the ground
+      pos.push(ex, cy, ez);                          // inner edge is the street surface
+    }
+    if (k > -span) {
+      const q = v - 4;
+      idx.push(q + 0, q + 1, q + 4, q + 1, q + 5, q + 4);        // left ramp
+      idx.push(q + 1, q + 2, q + 5, q + 2, q + 6, q + 5);        // street
+      idx.push(q + 2, q + 3, q + 6, q + 3, q + 7, q + 6);        // right ramp
+    }
+    v += 4;
   }
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
