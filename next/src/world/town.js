@@ -2,7 +2,7 @@
 // in this build, and it is placed on the road rather than beside it.
 import * as THREE from 'three';
 import { MATS } from '../materials.js';
-import { roadPoints, ROAD_HALF } from './road.js';
+import { roadPoints as trunkPoints, ROAD_HALF } from './road.js?v=20261225h';
 import { heightAt } from './terrain.js';
 import { latitude } from './ground.js';
 import { rng, smoothstep } from './noise.js';
@@ -96,6 +96,9 @@ export function buildTown(t, opts = {}) {
   const rand = rng(opts.seed || 12345);
   const group = new THREE.Group();
   group.name = 'town';
+  // a town is built along whichever road it sits on - the trunk or the branch track - so some
+  // towns stand off the main line
+  const roadPoints = opts.pts || trunkPoints;
   const i0 = Math.max(2, Math.min(roadPoints.length - 2, Math.round(t * (roadPoints.length - 1))));
   const lat = latitude(roadPoints[i0].z);
   const belt = lat < 0.34 ? 0 : lat < 0.7 ? 1 : 2;

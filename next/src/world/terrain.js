@@ -2,13 +2,13 @@
 // once here, and the collider is handed the identical position and index arrays.
 import * as THREE from 'three';
 import { baseHeight, WORLD, HALF, GRID, latitude } from './ground.js';
-import { nearestRoad, ROAD_HALF } from './road.js';
+import { nearestRoad, ROAD_HALF } from './road.js?v=20261225h';
 import { clamp, smoothstep, vnoise, fbm } from './noise.js';
 import { MATS } from '../materials.js';
 
 export const CORRIDOR_FLAT = ROAD_HALF + 0.35;  // fully flat out to here - a 1.6 m flat apron
                                                  // beside the tarmac was the pale cream band
-export const CORRIDOR_BLEND = 58;               // then it eases back to open ground
+export const CORRIDOR_BLEND = 26;               // then it eases back to open ground
 
 // the town pad: the street the houses stand on is flat too
 export let townPads = [];
@@ -87,6 +87,11 @@ export function buildTerrain() {
       const o = (r * n + i) * 3;
       pos[o] = x; pos[o + 1] = y; pos[o + 2] = z;
       groundColor(x, z, c);
+      // the levelled corridor faces the sun square on and renders brighter than the sloped
+      // desert past it, which reads as a pale band along the tarmac. take that brightness back
+      // out here, where the ground colour is baked, keyed to how flat the ground actually is.
+      const cw = 1 - smoothstep(CORRIDOR_FLAT, CORRIDOR_BLEND, nearestRoad(x, z).d);
+      if (cw > 0) c.multiplyScalar(1 - 0.14 * cw);
       col[o] = c.r; col[o + 1] = c.g; col[o + 2] = c.b;
     }
   }

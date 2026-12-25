@@ -35,11 +35,39 @@ export const roadPoints = (() => {
   return pts;
 })();
 
+// the branch: a loop that leaves the trunk, runs east across the plain and rejoins it further
+// south, so towns can sit off the main line instead of every one being strung along it.
+export const branchPoints = (() => {
+  const i0 = Math.round(0.34 * (roadPoints.length - 1));
+  const i1 = Math.round(0.50 * (roadPoints.length - 1));
+  const out = [];
+  const n = i1 - i0;
+  for (let k = 0; k <= n; k++) {
+    const u = k / n;
+    const a = roadPoints[i0 + k], b = roadPoints[Math.min(i0 + k + 1, roadPoints.length - 1)];
+    const dx = b.x - a.x, dz = b.z - a.z;
+    const len = Math.hypot(dx, dz) || 1;
+    const nx = -dz / len, nz = dx / len;
+    const bulge = 620 * Math.sin(Math.PI * u);
+    out.push({ x: a.x + nx * bulge, z: a.z + nz * bulge, y: 0, t: u });
+  }
+  const raw = out.map(p => baseHeight(p.x, p.z));
+  const K = 20;
+  for (let i = 0; i < out.length; i++) {
+    let sum = 0, cnt = 0;
+    for (let k = -K; k <= K; k++) { const j = clamp(i + k, 0, out.length - 1); sum += raw[j]; cnt++; }
+    out[i].y = sum / cnt;
+  }
+  return out;
+})();
+
+export const roads = [roadPoints, branchPoints];
+
 // bucket index so distance queries are O(1) instead of a scan of 1000 points
 const CELL = 48;
 const buckets = new Map();
 const key = (cx, cz) => cx * 100003 + cz;
-for (const p of roadPoints) {
+for (const line of roads) for (const p of line) {
   const cx = Math.floor(p.x / CELL), cz = Math.floor(p.z / CELL);
   for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) {
     const k = key(cx + a, cz + b);
@@ -60,8 +88,8 @@ export function nearestRoad(x, z) {
     }
   } else {
     // outside the index (far from the road): coarse scan, cheap because it is rare
-    for (let i = 0; i < roadPoints.length; i += 4) {
-      const p = roadPoints[i];
+    for (const line of roads) for (let i = 0; i < line.length; i += 4) {
+      const p = line[i];
       const dx = p.x - x, dz = p.z - z, d2 = dx * dx + dz * dz;
       if (d2 < bd) { bd = d2; best = p; }
     }
