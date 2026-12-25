@@ -11,7 +11,7 @@ import { buildTraffic } from './world/traffic.js?v=20261225h';
 import { buildRange } from './world/range.js';
 import { loadMaterials } from './materials.js';
 import { roadAt, ROAD_HALF } from './world/road.js?v=20261225h';
-import { buildHilux } from './vehicle/hilux.js?v=20261225i';
+import { buildHilux } from './vehicle/hilux.js?v=20261225j';
 import { createAudio } from './audio.js';
 import { createRadio } from './radio.js';
 import { roadDistance } from './world/road.js?v=20261225h';
