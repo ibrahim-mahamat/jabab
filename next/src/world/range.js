@@ -15,7 +15,7 @@ function ridged2(x, z, s) {
 
 export function buildRange() {
   const ROWS = 40, COLS = 480;
-  const R0 = 10400, R1 = 15000;   // entirely outside the ground: the ring must never pass through the map
+  const R0 = 13200, R1 = 18000;   // entirely outside the ground: the ring must never pass through the map
   const radius = (i) => R0 + (R1 - R0) * Math.pow(i / (ROWS - 1), 2.0);
 
   const pos = new Float32Array(ROWS * (COLS + 1) * 3);
@@ -36,7 +36,7 @@ export function buildRange() {
       // the apron takes the ground's own height at the edge of the terrain, not the height under
       // the ring: past the ground mesh heightAt is undefined and the foot dropped below the
       // horizon, which opened a strip of sky between the plain and the hills.
-      const rr = Math.min(r, 7000);
+      const rr = Math.min(r, 9000);
       // the foot sits at the ground's own height at the edge of the height field and is never
       // lifted: the ring is now far outside the map, so a foot at ground height is hidden behind
       // the ground's silhouette and the ridge above it reads as a continuous skyline.

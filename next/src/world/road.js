@@ -62,8 +62,8 @@ function makeLoop(t0, t1, side, bulgeM) {
   return out;
 }
 
-export const branchPoints = makeLoop(0.34, 0.50, 1, 620);   // east of the trunk
-export const branchPoints2 = makeLoop(0.56, 0.74, -1, 620);  // west of the trunk
+export const branchPoints = makeLoop(0.20, 0.32, 1, 620);   // east of the trunk
+export const branchPoints2 = makeLoop(0.44, 0.56, -1, 620);  // west of the trunk
 
 export const roads = [roadPoints, branchPoints, branchPoints2];
 
