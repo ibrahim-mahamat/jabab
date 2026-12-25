@@ -2,6 +2,7 @@
 // a set of boxes on the rigid body; the wheels are read back from the solver every frame, so
 // the truck sits on the ground it is drawn on.
 import * as THREE from 'three';
+import { loadTruckModel } from './truckmodel.js';
 
 const W = 0.92, H = 0.34, L = 2.45;          // chassis half extents
 const WHEEL_R = 0.385;
@@ -19,9 +20,10 @@ export function buildHilux(RAPIER, world, start, tune = {}) {
     const c = document.createElement('canvas'); c.width = c.height = 128;
     const g = c.getContext('2d');
     g.fillStyle = '#ffffff'; g.fillRect(0, 0, 128, 128);
-    const grd = g.createLinearGradient(0, 128, 0, 40);
-    grd.addColorStop(0, 'rgba(126,99,66,0.92)'); grd.addColorStop(0.55, 'rgba(168,141,104,0.45)'); grd.addColorStop(1, 'rgba(255,255,255,0)');
-    g.fillStyle = grd; g.fillRect(0, 34, 128, 94);
+    const grd = g.createLinearGradient(0, 128, 0, 18);
+    grd.addColorStop(0, 'rgba(104,80,52,0.97)'); grd.addColorStop(0.38, 'rgba(148,120,86,0.72)');
+    grd.addColorStop(0.72, 'rgba(190,166,128,0.34)'); grd.addColorStop(1, 'rgba(255,255,255,0)');
+    g.fillStyle = grd; g.fillRect(0, 16, 128, 112);
     for (let i = 0; i < 260; i++) {
       const x = Math.random() * 128, y = 60 + Math.random() * 68;
       g.fillStyle = `rgba(${140 + Math.random() * 60},${112 + Math.random() * 50},${78 + Math.random() * 40},${0.05 + Math.random() * 0.18})`;
@@ -32,8 +34,8 @@ export function buildHilux(RAPIER, world, start, tune = {}) {
     return t;
   }
   const paint = new THREE.MeshPhysicalMaterial({
-    color: 0xd6d2c6, map: dustTexture(), roughness: 0.58, metalness: 0.30,
-    clearcoat: 0.40, clearcoatRoughness: 0.50, envMapIntensity: 0.80
+    color: 0xcdc7b8, map: dustTexture(), roughness: 0.52, metalness: 0.18,
+    clearcoat: 0.55, clearcoatRoughness: 0.30, envMapIntensity: 0.95
   });
   const glass = new THREE.MeshPhysicalMaterial({
     color: 0x0e151c, roughness: 0.05, metalness: 0.55, transparent: true, opacity: 0.55,
@@ -56,10 +58,17 @@ export function buildHilux(RAPIER, world, start, tune = {}) {
   add(new THREE.BoxGeometry(W * 2 - 0.06, 1.16, 1.5), paint, 0, 0.50, 0.55);          // cab, tall enough to sit in
   // windscreen: a thin screen at the front of the cab, not a block filling it, or the cockpit
   // camera ends up inside dark glass
-  { const ws = add(new THREE.BoxGeometry(W * 2 - 0.16, 0.60, 0.05), glass, 0, 0.60, 1.26); ws.name = 'windshield'; }
-  add(new THREE.BoxGeometry(0.05, 0.34, 1.10), glass, -(W - 0.14), 0.56, 0.68);
-  add(new THREE.BoxGeometry(0.05, 0.34, 1.10), glass, (W - 0.14), 0.56, 0.68);
-  add(new THREE.BoxGeometry(W * 2 - 0.10, 0.40, 0.06), glass, 0, 0.60, -0.14);        // rear window
+  { const ws = add(new THREE.BoxGeometry(W * 2 - 0.16, 0.62, 0.03), glass, 0, 0.62, 1.305); ws.name = 'windshield'; }
+  // the side glass has to sit proud of the cab skin or it is inside the white box and invisible
+  add(new THREE.BoxGeometry(0.03, 0.36, 1.14), glass, -(W - 0.025), 0.58, 0.66);
+  add(new THREE.BoxGeometry(0.03, 0.36, 1.14), glass, (W - 0.025), 0.58, 0.66);
+  // door shut line and handle, so the flank is a door and not a panel
+  for (const sx of [-1, 1]) {
+    add(new THREE.BoxGeometry(0.012, 0.62, 0.012), new THREE.MeshStandardMaterial({ color: 0x6d675c, roughness: 0.9 }), sx * (W + 0.001), 0.32, 0.16);
+    add(new THREE.BoxGeometry(0.012, 0.62, 0.012), new THREE.MeshStandardMaterial({ color: 0x6d675c, roughness: 0.9 }), sx * (W + 0.001), 0.32, 1.22);
+    add(new THREE.BoxGeometry(0.02, 0.05, 0.20), new THREE.MeshStandardMaterial({ color: 0x2a2c30, roughness: 0.7, metalness: 0.4 }), sx * (W + 0.008), 0.34, 0.44);
+  }
+  add(new THREE.BoxGeometry(W * 2 - 0.12, 0.40, 0.03), glass, 0, 0.60, -0.212);        // rear window, proud of the cab back
   add(new THREE.BoxGeometry(W * 2 + 0.02, 0.10, 1.62), paint, 0, 1.10, 0.55);         // cab roof
   // the roof is the largest surface the chase camera sees, so it is pressed steel, not a slab:
   // a recessed centre panel, five ribs across it, and a gutter lip all round
@@ -92,6 +101,20 @@ export function buildHilux(RAPIER, world, start, tune = {}) {
   add(new THREE.BoxGeometry(W * 2 - 0.10, 0.025, 0.018), new THREE.MeshStandardMaterial({ color: 0x6f6a61, roughness: 0.9 }), 0, 0.63, -2.362);
   add(new THREE.BoxGeometry(0.34, 0.06, 0.04), dark, 0, 0.55, -2.35);                 // tailgate handle
   add(new THREE.BoxGeometry(W * 2 - 0.06, 0.07, 0.03), new THREE.MeshStandardMaterial({ color: 0x8f7b5e, roughness: 0.98 }), 0, 0.15, -2.345); // dust line at the sill
+  // a dark bed liner: the tray of a working Hilux is not body colour, and a white floor was the
+  // single biggest reason the bed read as a bathtub
+  { const liner = new THREE.MeshStandardMaterial({ color: 0x2d2c29, roughness: 0.92, metalness: 0.05 });
+    add(new THREE.BoxGeometry(W * 2 - 0.28, 0.05, 1.74), liner, 0, 0.20, -1.36);
+    for (const sx of [-1, 1]) add(new THREE.BoxGeometry(0.03, 0.46, 1.74), liner, sx * 0.80, 0.42, -1.36);
+    add(new THREE.BoxGeometry(W * 2 - 0.28, 0.46, 0.03), liner, 0, 0.42, -2.25);
+  }
+  // bed floor ribs: the floor is what the chase camera actually looks into, and a flat slab
+  // there is what made the whole tray read as a bathtub
+  for (let k = 0; k < 7; k++) {
+    const x = -0.72 + k * 0.24;
+    add(new THREE.BoxGeometry(0.07, 0.035, 1.72), new THREE.MeshStandardMaterial({ color: 0x3b3a36, roughness: 0.9 }), x, 0.228, -1.36);
+  }
+  add(new THREE.BoxGeometry(W * 2 - 0.10, 0.03, 0.06), dark, 0, 0.20, -2.26);   // floor lip at the tailgate
   // bed ribs down each side, the thing that makes a Hilux bed read as a Hilux bed
   for (let k = 0; k < 5; k++) {
     const z = -0.62 - k * 0.34;
@@ -120,11 +143,27 @@ export function buildHilux(RAPIER, world, start, tune = {}) {
   // lights
   for (const sx of [-1, 1]) {
     add(new THREE.BoxGeometry(0.30, 0.16, 0.06), new THREE.MeshStandardMaterial({ color: 0xfff4d8, emissive: 0x554016, roughness: 0.3 }), sx * 0.60, -0.14, 2.47);
+    add(new THREE.BoxGeometry(0.42, 0.36, 0.03), new THREE.MeshStandardMaterial({ color: 0x24262b, roughness: 0.9 }), sx * 0.68, 0.10, -2.335);
     add(new THREE.BoxGeometry(0.30, 0.26, 0.07), new THREE.MeshStandardMaterial({ color: 0x8d1a15, emissive: 0x5a0c08, roughness: 0.35 }), sx * 0.68, 0.10, -2.35);
+    add(new THREE.BoxGeometry(0.26, 0.06, 0.075), new THREE.MeshStandardMaterial({ color: 0xc4483c, emissive: 0x7a1410, roughness: 0.28 }), sx * 0.68, 0.02, -2.352);
+    add(new THREE.BoxGeometry(0.26, 0.05, 0.075), new THREE.MeshStandardMaterial({ color: 0xf0e6d2, roughness: 0.3 }), sx * 0.68, 0.19, -2.352);
     add(new THREE.BoxGeometry(0.12, 0.09, 0.05), new THREE.MeshStandardMaterial({ color: 0xd9a34a, emissive: 0x4a3005, roughness: 0.4 }), sx * 0.84, 0.10, -2.35);
+  }
+  // rear bumper with a step pad, mudflaps behind each rear wheel, and a tow hitch: the underside
+  // of a pickup is all silhouette, and without these the tail just stops in a straight line
+  { const bm = new THREE.MeshStandardMaterial({ color: 0x6b6f76, roughness: 0.55, metalness: 0.65, envMapIntensity: 0.9 });
+    add(new THREE.BoxGeometry(W * 2 + 0.06, 0.17, 0.16), bm, 0, -0.44, -2.36);
+    add(new THREE.BoxGeometry(0.62, 0.05, 0.15), new THREE.MeshStandardMaterial({ color: 0x3c3f45, roughness: 0.95 }), 0, -0.365, -2.36);
+    add(new THREE.BoxGeometry(0.10, 0.09, 0.22), new THREE.MeshStandardMaterial({ color: 0x2a2c30, roughness: 0.8, metalness: 0.5 }), 0, -0.50, -2.46);
   }
   // grime along the sills and the rear panel: the paint map alone does not read at chase distance
   const grime = new THREE.MeshStandardMaterial({ color: 0x8d7856, roughness: 1.0, transparent: true, opacity: 0.62, depthWrite: false });
+  // the join between the cab and the bed: a dirt trap, so it holds a hard grime line the eye
+  // can use to separate the two volumes at chase distance
+  { const j = new THREE.Mesh(new THREE.BoxGeometry(W * 2 + 0.012, 0.34, 0.03), grime);
+    j.position.set(0, 0.30, -0.215); group.add(j);
+    const j2 = new THREE.Mesh(new THREE.BoxGeometry(W * 2 + 0.012, 0.10, 0.05), new THREE.MeshStandardMaterial({ color: 0x4a4238, roughness: 0.95 }));
+    j2.position.set(0, 0.10, -0.235); group.add(j2); }
   for (const sx of [-1, 1]) {
     const gb = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.20, L * 2 - 0.30), grime);
     gb.position.set(sx * (W + 0.005), -0.50, 0.0); group.add(gb);
@@ -323,6 +362,10 @@ export function buildHilux(RAPIER, world, start, tune = {}) {
   mir.position.set(0, 1.005, 1.19); mir.rotation.x = 0.06; group.add(mir);
   add(new THREE.BoxGeometry(0.02, 0.05, 0.02), trimDark, 0, 1.04, 1.19);
 
+  // the box body and cockpit above are kept only as a fallback: the pickup itself is a real
+  // model now (see truckmodel.js), loaded after the world is up and hidden behind this flag
+  // until it arrives.
+  const legacyBody = group.children.slice();
   // wheels: geometry only, placed from the solver
   const wheelGeo = new THREE.CylinderGeometry(WHEEL_R, WHEEL_R, 0.26, 16);
   wheelGeo.rotateZ(Math.PI / 2);
@@ -461,5 +504,18 @@ export function buildHilux(RAPIER, world, start, tune = {}) {
     needles[1].rotation.z = (225 - 270 * f2) * Math.PI / 180;
   }
   function afterStep() {}
+  let truckModel = null;
+  loadTruckModel('./').then(({ group: tm, mats }) => {
+    tm.scale.setScalar(0.927);
+    tm.position.set(0, -0.685, 0);
+    tm.rotation.y = Math.PI;   // the model's nose points -z; ours points +z
+    group.add(tm);
+    for (const m of legacyBody) m.visible = false;
+    for (const w of wheels) w.visible = false;
+    truckModel = tm;
+    window.__truckModel = tm;
+    window.__truckModelMats = mats;
+  }).catch(e => { window.__truckModelErr = String(e && e.message || e); });
+
   return { group, body, update, afterStep, updateGauges, state, tune: TUNE, setOutfit };
 }
