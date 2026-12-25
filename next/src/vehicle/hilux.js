@@ -379,7 +379,6 @@ export function buildHilux(RAPIER, world, start, tune = {}) {
     group.add(g);
     wheels.push(g);
   }
-  window.__wheels = wheels;
 
   // --- physics
   // one rigid body, four raycast wheels. the suspension is a spring-damper on each ray,
@@ -511,7 +510,7 @@ export function buildHilux(RAPIER, world, start, tune = {}) {
   function afterStep() {}
   let truckModel = null;
   let tyreMeshes = [];
-  loadTruckModel('./').then(({ group: tm, mats, byName }) => {
+  loadTruckModel('./assets/').then(({ group: tm, mats, byName }) => {
     tm.scale.setScalar(0.927);
     // seated on the solver's contact patch: the model's wheels touch y = 0 in model space, and
     // the solver's tyres bottom out at -0.945 in body space. the 0.203 shift puts the model's
@@ -558,10 +557,7 @@ export function buildHilux(RAPIER, world, start, tune = {}) {
       tyreMeshes.push(m);
     }
     truckModel = tm;
-    window.__truckModel = tm;
-    window.__truckModelMats = mats;
-    window.__tyreMeshes = tyreMeshes;
-  }).catch(e => { window.__truckModelErr = String(e && e.message || e); });
+  }).catch(e => { console.warn('truck model: ' + String(e && e.message || e)); });
 
   return { group, body, update, afterStep, updateGauges, state, tune: TUNE, setOutfit };
 }
