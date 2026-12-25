@@ -2,7 +2,6 @@
 // world first, then the truck on it. the ground mesh and the ground collider are the same
 // buffers; the truck is a rigid body with four raycast wheels from the first commit.
 import * as THREE from 'three';
-import RAPIER from 'rapier';
 import { buildTerrain, heightAt } from './world/terrain.js';
 import { buildRoadMesh } from './world/roadmesh.js?v=20261225c';
 import { buildTown } from './world/town.js?v=20261225b';
@@ -17,8 +16,6 @@ import { createRadio } from './radio.js';
 import { roadDistance } from './world/road.js';
 
 const q = new URLSearchParams(location.search);
-
-await RAPIER.init();
 
 // ---------------------------------------------------------------- renderer
 const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
@@ -189,6 +186,20 @@ window.__mergeInfo = mergeInfo;
 const scatter = buildScatter(1100, 99);
 scene.add(scatter.group);
 
+// ---------------------------------------------------------------- preview
+// rapier is 2 MB of the 3.6 MB payload and only the truck needs it. the world renders and the
+// front page gets a live town behind it while the physics library is still arriving; the game
+// itself starts in bootGame() the moment rapier is in. nothing half-built is ever handed to the
+// player: the start button stays disabled until bootGame has attached the truck and the world.
+let previewing = true;
+function previewFrame() {
+  if (!previewing) return;
+  requestAnimationFrame(previewFrame);
+  renderer.render(scene, camera);
+}
+
+async function bootGame(RAPIER) {
+previewing = false;
 // ---------------------------------------------------------------- physics
 const world = new RAPIER.World({ x: 0, y: -9.81, z: 0 });
 world.timestep = 1 / 60;
@@ -532,3 +543,15 @@ window.__hilux = hilux;
 window.__groundY = (x, z) => heightAt(x, z);
 window.__veh = () => { const t = hilux.body.translation(); const v = hilux.body.linvel(); return { y: +t.y.toFixed(3), ground: +heightAt(t.x, t.z).toFixed(3), contacts: hilux.state.contacts, speed: +hilux.state.speed.toFixed(2), vy: +v.y.toFixed(2) }; };
 window.__world = world;
+
+}
+
+previewFrame();
+
+(async () => {
+  const rapierUrl = await window.__rapierReady;
+  const mod = await import(rapierUrl);
+  const RAPIER = mod.default || mod;
+  await RAPIER.init();
+  await bootGame(RAPIER);
+})().catch(e => { window.__errs = window.__errs || []; window.__errs.push('boot ' + e.message); const pct = document.getElementById('fpct'); if (pct) pct.textContent = 'ERR ' + e.message; });
