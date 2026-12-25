@@ -5,7 +5,7 @@ import * as THREE from 'three';
 import RAPIER from 'rapier';
 import { buildTerrain, heightAt } from './world/terrain.js';
 import { buildRoadMesh } from './world/roadmesh.js';
-import { buildTown } from './world/town.js';
+import { buildTown } from './world/town.js?v=20261225b';
 import { buildScatter } from './world/scatter.js';
 import { buildTraffic } from './world/traffic.js';
 import { buildRange } from './world/range.js';
