@@ -45,6 +45,9 @@
   #garage{position:fixed;inset:0;z-index:55;display:none;align-items:center;justify-content:center;
     background:rgba(10,8,6,.72);backdrop-filter:blur(4px)}
   #garage.open{display:flex}
+  #gWallet{margin:-6px 0 12px;font-size:13px;font-weight:800;color:#8ee08a}
+  .grow span i{font-style:normal;font-size:10.5px;color:rgba(246,236,220,.5);margin-inline-start:5px}
+  .grow button.off{opacity:.38;filter:grayscale(.6)}
   .gwrap{background:#171310;border:1px solid rgba(244,197,104,.35);border-radius:16px;padding:18px 20px;
     min-width:300px;display:flex;flex-direction:column;gap:10px}
   .gwrap h2{margin:0 0 4px;font-size:18px;color:#f4c568}
@@ -90,8 +93,9 @@
 <div id="garage">
   <div class="gwrap">
     <h2>الكراج</h2>
-    <div class="grow" data-k="eng"><span>محرك</span><b id="gEng">0</b><button id="bEng">ترقية</button></div>
-    <div class="grow" data-k="tyre"><span>كفرات</span><b id="gTyre">0</b><button id="bTyre">ترقية</button></div>
+    <div id="gWallet">0 قرش</div>
+    <div class="grow" data-k="eng"><span>محرك <i>+8% قوة</i></span><b id="gEng">0</b><button id="bEng">ترقية</button></div>
+    <div class="grow" data-k="tyre"><span>كفرات <i>+10% تماسك</i></span><b id="gTyre">0</b><button id="bTyre">ترقية</button></div>
     <div class="grow" data-k="cloth"><span id="gClothName">ملابس</span><b id="gCloth">—</b><button id="bCloth">بدّل</button></div>
     <div class="grow" data-k="veh"><span>شاص لاند كروزر</span><b id="gVeh">—</b><button id="bVeh">110,000</button></div>
     <button id="gClose">سكر</button>
@@ -160,7 +164,7 @@
       document.head.appendChild(im);
       const m = document.createElement('script');
       m.type = 'module';
-      m.src = './src/main.js?v=20261225p';
+      m.src = './src/main.js?v=20261225q';
       document.body.appendChild(m);
     } catch (e) {
       if (pct) pct.textContent = 'ERR ' + e.message;
