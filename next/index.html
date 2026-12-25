@@ -90,10 +90,37 @@
     <button id="fstart">ابدا</button>
   </div>
 </div>
-<script type="importmap">
-{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","rapier":"https://cdn.jsdelivr.net/npm/@dimforge/rapier3d-compat@0.14.0/rapier.es.js"}}
+
+<script>
+  // the two libraries are committed in chunks under the upload limit and joined here into
+  // blob modules, so the build is self-hosted and needs no CDN at run time.
+  (async () => {
+    const join = async (base, n) => {
+      const parts = [];
+      for (let i = 1; i <= n; i++) {
+        const r = await fetch(base + i + '.js', { cache: 'force-cache' });
+        if (!r.ok) throw new Error('chunk ' + base + i + ' ' + r.status);
+        parts.push(await r.text());
+      }
+      return URL.createObjectURL(new Blob(parts, { type: 'text/javascript' }));
+    };
+    try {
+      const three = await join('./vendor/three.part', 3);
+      const rapier = await join('./vendor/rapier.part', 5);
+      const im = document.createElement('script');
+      im.type = 'importmap';
+      im.textContent = JSON.stringify({ imports: { three, rapier } });
+      document.head.appendChild(im);
+      const m = document.createElement('script');
+      m.type = 'module';
+      m.src = './src/main.js?v=20261225a';
+      document.body.appendChild(m);
+    } catch (e) {
+      const l = document.getElementById('loading');
+      if (l) l.textContent = 'ERR ' + e.message;
+    }
+  })();
 </script>
-<script type="module" src="./src/main.js?v=20261224c"></script>
 <script>
   window.__errs = [];
   addEventListener('error', e => { window.__errs.push(String(e.message)); });
