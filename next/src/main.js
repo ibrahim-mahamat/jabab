@@ -2,19 +2,19 @@
 // world first, then the truck on it. the ground mesh and the ground collider are the same
 // buffers; the truck is a rigid body with four raycast wheels from the first commit.
 import * as THREE from 'three';
-import { buildTerrain, heightAt } from './world/terrain.js?v=20261225h';
-import { branchPoints } from './world/road.js?v=20261225h';
-import { buildRoadMesh, buildBranch } from './world/roadmesh.js?v=20261225h';
-import { buildTown } from './world/town.js?v=20261225h';
-import { buildScatter } from './world/scatter.js?v=20261225h';
-import { buildTraffic } from './world/traffic.js?v=20261225h';
+import { buildTerrain, heightAt } from './world/terrain.js?v=20261225l';
+import { branchPoints, branchPoints2 } from './world/road.js?v=20261225l';
+import { buildRoadMesh, buildBranch } from './world/roadmesh.js?v=20261225l';
+import { buildTown } from './world/town.js?v=20261225l';
+import { buildScatter } from './world/scatter.js?v=20261225l';
+import { buildTraffic } from './world/traffic.js?v=20261225l';
 import { buildRange } from './world/range.js';
 import { loadMaterials } from './materials.js';
-import { roadAt, ROAD_HALF } from './world/road.js?v=20261225h';
-import { buildHilux } from './vehicle/hilux.js?v=20261225k';
+import { roadAt, ROAD_HALF } from './world/road.js?v=20261225l';
+import { buildHilux } from './vehicle/hilux.js?v=20261225l';
 import { createAudio } from './audio.js';
 import { createRadio } from './radio.js';
-import { roadDistance } from './world/road.js?v=20261225h';
+import { roadDistance } from './world/road.js?v=20261225l';
 
 const q = new URLSearchParams(location.search);
 
@@ -37,7 +37,7 @@ function fovFor(aspect) {
   const v = 2 * Math.atan(Math.tan(target / 2) / Math.max(0.4, aspect));
   return Math.max(62, Math.min(78, v * 180 / Math.PI));
 }
-const camera = new THREE.PerspectiveCamera(fovFor(innerWidth / innerHeight), innerWidth / innerHeight, 0.3, 9000);
+const camera = new THREE.PerspectiveCamera(fovFor(innerWidth / innerHeight), innerWidth / innerHeight, 0.3, 15000);
 
 // ---------------------------------------------------------------- light
 // Chad at 58 degrees of sun: hot, high, pale. exposure stays under the clip so the sand keeps
@@ -56,7 +56,7 @@ sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.02;
 scene.add(sun, sun.target);
 scene.add(new THREE.HemisphereLight(0xe4eaf0, 0xbda58a, 1.62));
 scene.add(new THREE.AmbientLight(0xd8cab0, 0.44));
-scene.fog = new THREE.FogExp2(0xc4b092, 0.00011);   // haze carries the sand tone, not a grey line
+scene.fog = new THREE.FogExp2(0xc4b092, 0.000085);   // haze carries the sand tone, not a grey line
 
 // ---------------------------------------------------------------- sky
 const skyUniforms = { uSun: { value: sunDir }, uZenith: { value: new THREE.Color(0x2f70cf) }, uHorizon: { value: new THREE.Color(0xe3dccb) } };
@@ -112,23 +112,24 @@ scene.add(terrain.mesh);
 scene.add(buildRange(sunDir));
 const roadMesh = buildRoadMesh();
 scene.add(roadMesh);
-scene.add(buildBranch());
+scene.add(buildBranch(branchPoints, 'branch-east'));
+scene.add(buildBranch(branchPoints2, 'branch-west'));
 
 // towns across the network, north to south. the gaps are long on purpose: a delivery is a drive,
 // not a hop. one town sits off the main line on the branch track, so the country is not a single
 // string of towns along one road.
 const TOWN_DEFS = [
-  { t: 0.05, branch: false },
-  { t: 0.26, branch: false },
-  { t: 0.50, branch: true },
-  { t: 0.68, branch: false },
-  { t: 0.93, branch: false },
+  { t: 0.05 },
+  { t: 0.50, loop: 1 },   // off the trunk, east loop
+  { t: 0.50, loop: 2 },   // off the trunk, west loop
+  { t: 0.78 },
+  { t: 0.95 },
 ];
 const START_T = 0.26;
 const TOWNS = TOWN_DEFS.map((d, i) => {
   const big = i === 3;
   const town = buildTown(d.t, {
-    pts: d.branch ? branchPoints : undefined,
+    pts: d.loop === 1 ? branchPoints : d.loop === 2 ? branchPoints2 : undefined,
     span: big ? 70 : 44 + i * 3, seed: 4242 + i * 97, big,
   });
   scene.add(town.group);
@@ -196,7 +197,7 @@ function mergeTownInstances(groups) {
 const mergeInfo = mergeTownInstances(TOWNS.map(t => t.group));
 window.__mergeInfo = mergeInfo;
 
-const scatter = buildScatter(1100, 99);
+const scatter = buildScatter(2600, 99);
 scene.add(scatter.group);
 
 // ---------------------------------------------------------------- preview
@@ -551,6 +552,7 @@ window.__traffic = traffic;
 window.__setCockpit = (v) => { cockpit = !!v; };
 window.__cockpit = () => cockpit;
 window.__towns = TOWNS.map(t => ({ x: +t.x.toFixed(0), z: +t.z.toFixed(0), t: t.t }));
+window.__loops = [branchPoints, branchPoints2].map(l => l.map(p => ({ x: +p.x.toFixed(1), z: +p.z.toFixed(1) })));
 window.__scatterInfo = () => ({ rocks: scatter.rocks.length, shrubs: scatter.shrubs.length, corridor: scatter.corridor });
 window.__hilux = hilux;
 window.__groundY = (x, z) => heightAt(x, z);
