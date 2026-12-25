@@ -11,7 +11,7 @@ import { buildTraffic } from './world/traffic.js?v=20261225n';
 import { buildRange } from './world/range.js';
 import { loadMaterials } from './materials.js';
 import { roadAt, ROAD_HALF, nearestRoad } from './world/road.js?v=20261225n';
-import { buildHilux } from './vehicle/hilux.js?v=20261225n';
+import { buildHilux } from './vehicle/hilux.js?v=20261225p';
 import { createAudio } from './audio.js';
 import { createRadio } from './radio.js';
 import { roadDistance } from './world/road.js?v=20261225n';
@@ -195,7 +195,6 @@ function mergeTownInstances(groups) {
 }
 
 const mergeInfo = mergeTownInstances(TOWNS.map(t => t.group));
-window.__mergeInfo = mergeInfo;
 
 const scatter = buildScatter(2600, 99);
 scene.add(scatter.group);
@@ -252,7 +251,6 @@ scene.add(traffic.group);
 
 // ---------------------------------------------------------------- input
 const keys = { gas: false, brake: false, left: false, right: false };
-window.__keys = keys;
 const setKey = (k, v) => { keys[k] = v; };
 addEventListener('keydown', e => {
   if (e.code === 'KeyC') { cockpit = !cockpit; }
@@ -366,8 +364,6 @@ document.getElementById('bHorn')?.addEventListener('touchstart', e => { e.preven
 document.getElementById('bHorn')?.addEventListener('touchend', () => audio.horn(false));
 addEventListener('keydown', e => { if (e.code === 'KeyH') { audio.start(); audio.horn(true); } });
 addEventListener('keyup', e => { if (e.code === 'KeyH') audio.horn(false); });
-window.__audio = audio;
-window.__radio = () => radio;
 
 // ---------------------------------------------------------------- garage
 const G = {
@@ -556,32 +552,9 @@ addEventListener('resize', () => {
   renderer.setSize(innerWidth, innerHeight);
 });
 
-// ---------------------------------------------------------------- debug hooks for capture
+// one flag for the outside world: the page is up. no handles, nothing that moves the truck
+// or touches the wallet from a console.
 window.__ready = true;
-window.__scene = scene;
-window.__renderer = renderer;
-window.__cam = camera;
-window.__truckPos = () => { const p = hilux.group.position; return [p.x, p.y, p.z]; };
-window.__snap = () => renderer.domElement.toDataURL('image/jpeg', 0.92);
-window.__place = (t) => {
-  const p = roadAt(t);
-  hilux.body.setTranslation({ x: p.x, y: heightAt(p.x, p.z) + 1.2, z: p.z }, true);
-  const qq = new THREE.Quaternion().setFromEuler(new THREE.Euler(0, p.heading, 0));
-  hilux.body.setRotation({ x: qq.x, y: qq.y, z: qq.z, w: qq.w }, true);
-  hilux.body.setLinvel({ x: 0, y: 0, z: 0 }, true);
-  hilux.body.setAngvel({ x: 0, y: 0, z: 0 }, true);
-  camPos.set(p.x - Math.sin(p.heading) * 8.5, heightAt(p.x, p.z) + 3.4, p.z - Math.cos(p.heading) * 8.5);
-};
-window.__step = (n = 1) => { for (let i = 0; i < n; i++) { hilux.update(FIXED, keys); world.step(); } };
-window.__traffic = traffic;
-window.__setCockpit = (v) => { cockpit = !!v; };
-window.__cockpit = () => cockpit;
-window.__towns = TOWNS.map(t => ({ x: +t.x.toFixed(0), z: +t.z.toFixed(0), t: t.t }));
-window.__scatterInfo = () => ({ rocks: scatter.rocks.length, shrubs: scatter.shrubs.length, corridor: scatter.corridor });
-window.__hilux = hilux;
-window.__groundY = (x, z) => heightAt(x, z);
-window.__veh = () => { const t = hilux.body.translation(); const v = hilux.body.linvel(); return { y: +t.y.toFixed(3), ground: +heightAt(t.x, t.z).toFixed(3), contacts: hilux.state.contacts, speed: +hilux.state.speed.toFixed(2), vy: +v.y.toFixed(2) }; };
-window.__world = world;
 
 }
 
