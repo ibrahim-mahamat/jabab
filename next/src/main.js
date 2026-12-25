@@ -2,19 +2,19 @@
 // world first, then the truck on it. the ground mesh and the ground collider are the same
 // buffers; the truck is a rigid body with four raycast wheels from the first commit.
 import * as THREE from 'three';
-import { buildTerrain, heightAt } from './world/terrain.js?v=20261225l';
-import { branchPoints, branchPoints2 } from './world/road.js?v=20261225l';
-import { buildRoadMesh, buildBranch } from './world/roadmesh.js?v=20261225l';
-import { buildTown } from './world/town.js?v=20261225l';
-import { buildScatter } from './world/scatter.js?v=20261225l';
-import { buildTraffic } from './world/traffic.js?v=20261225l';
+import { buildTerrain, heightAt } from './world/terrain.js?v=20261225m';
+import { branchPoints, branchPoints2 } from './world/road.js?v=20261225m';
+import { buildRoadMesh, buildBranch } from './world/roadmesh.js?v=20261225m';
+import { buildTown } from './world/town.js?v=20261225m';
+import { buildScatter } from './world/scatter.js?v=20261225m';
+import { buildTraffic } from './world/traffic.js?v=20261225m';
 import { buildRange } from './world/range.js';
 import { loadMaterials } from './materials.js';
-import { roadAt, ROAD_HALF } from './world/road.js?v=20261225l';
-import { buildHilux } from './vehicle/hilux.js?v=20261225l';
+import { roadAt, ROAD_HALF, nearestRoad } from './world/road.js?v=20261225m';
+import { buildHilux } from './vehicle/hilux.js?v=20261225m';
 import { createAudio } from './audio.js';
 import { createRadio } from './radio.js';
-import { roadDistance } from './world/road.js?v=20261225l';
+import { roadDistance } from './world/road.js?v=20261225m';
 
 const q = new URLSearchParams(location.search);
 
@@ -37,7 +37,7 @@ function fovFor(aspect) {
   const v = 2 * Math.atan(Math.tan(target / 2) / Math.max(0.4, aspect));
   return Math.max(62, Math.min(78, v * 180 / Math.PI));
 }
-const camera = new THREE.PerspectiveCamera(fovFor(innerWidth / innerHeight), innerWidth / innerHeight, 0.3, 15000);
+const camera = new THREE.PerspectiveCamera(fovFor(innerWidth / innerHeight), innerWidth / innerHeight, 0.3, 16000);
 
 // ---------------------------------------------------------------- light
 // Chad at 58 degrees of sun: hot, high, pale. exposure stays under the clip so the sand keeps
@@ -487,6 +487,18 @@ function frame() {
   let steps = 0;
   while (acc >= FIXED && steps < 5) {
     hilux.update(FIXED, keys);
+    // safety net: nothing in this world is below the ground. if the truck ever gets past the rim
+    // and falls (there is no collider past the edge of the ground), put it back on the nearest
+    // point of the road, quietly, with the cargo, the clock and the money exactly as they were.
+    {
+      const tp = hilux.group.position;
+      if (tp.y < heightAt(tp.x, tp.z) - 30) {
+        const nr = nearestRoad(tp.x, tp.z);
+        hilux.body.setTranslation({ x: nr.px, y: heightAt(nr.px, nr.pz) + 1.2, z: nr.pz }, true);
+        hilux.body.setLinvel({ x: 0, y: 0, z: 0 }, true);
+        hilux.body.setAngvel({ x: 0, y: 0, z: 0 }, true);
+      }
+    }
     traffic.update(FIXED);
     hilux.afterStep(FIXED);
     world.step();
@@ -552,7 +564,6 @@ window.__traffic = traffic;
 window.__setCockpit = (v) => { cockpit = !!v; };
 window.__cockpit = () => cockpit;
 window.__towns = TOWNS.map(t => ({ x: +t.x.toFixed(0), z: +t.z.toFixed(0), t: t.t }));
-window.__loops = [branchPoints, branchPoints2].map(l => l.map(p => ({ x: +p.x.toFixed(1), z: +p.z.toFixed(1) })));
 window.__scatterInfo = () => ({ rocks: scatter.rocks.length, shrubs: scatter.shrubs.length, corridor: scatter.corridor });
 window.__hilux = hilux;
 window.__groundY = (x, z) => heightAt(x, z);
