@@ -2,7 +2,7 @@
 // world first, then the truck on it. the ground mesh and the ground collider are the same
 // buffers; the truck is a rigid body with four raycast wheels from the first commit.
 import * as THREE from 'three';
-import { buildTerrain, heightAt } from './world/terrain.js';
+import { buildTerrain, heightAt } from './world/terrain.js?v=20261225e';
 import { buildRoadMesh } from './world/roadmesh.js?v=20261225c';
 import { buildTown } from './world/town.js?v=20261225b';
 import { buildScatter } from './world/scatter.js';
