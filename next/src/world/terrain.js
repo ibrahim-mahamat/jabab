@@ -6,7 +6,8 @@ import { nearestRoad, ROAD_HALF } from './road.js';
 import { clamp, smoothstep, vnoise, fbm } from './noise.js';
 import { MATS } from '../materials.js';
 
-export const CORRIDOR_FLAT = ROAD_HALF + 1.6;   // fully flat out to here
+export const CORRIDOR_FLAT = ROAD_HALF + 0.35;  // fully flat out to here - a 1.6 m flat apron
+                                                 // beside the tarmac was the pale cream band
 export const CORRIDOR_BLEND = 58;               // then it eases back to open ground
 
 // the town pad: the street the houses stand on is flat too
