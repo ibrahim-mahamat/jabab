@@ -23,16 +23,22 @@
     border:1px solid rgba(246,236,220,.28);display:flex;align-items:center;justify-content:center;
     font-size:26px;font-weight:800;color:#f6ecdc;backdrop-filter:blur(6px)}
   .btn:active{background:rgba(240,182,74,.5)}
-  #front{position:fixed;inset:0;z-index:60;display:flex;align-items:center;justify-content:flex-start;
-    background:linear-gradient(180deg,rgba(10,8,6,.16) 0%,rgba(10,8,6,.04) 42%,rgba(10,8,6,.62) 100%);
+  #front{position:fixed;inset:0;z-index:60;display:flex;align-items:center;justify-content:center;
+    padding:0 6vw;box-sizing:border-box;
+    background:#0b0906 url(img/front.jpg) center/cover no-repeat;
     transition:opacity .45s ease}
+  #front::before{content:'';position:absolute;inset:0;background:
+    radial-gradient(120% 90% at 50% 45%,rgba(8,6,4,.30) 0%,rgba(8,6,4,.62) 58%,rgba(8,6,4,.86) 100%),
+    linear-gradient(180deg,rgba(8,6,4,.55) 0%,rgba(8,6,4,.30) 45%,rgba(8,6,4,.75) 100%)}
+  #front .fwrap{position:relative;z-index:1}
   #front.gone{opacity:0;pointer-events:none}
-  #front .fwrap{display:flex;flex-direction:column;align-items:flex-start;gap:8px;padding:0 0 0 5.5vw;max-width:46vw}
-  #front .ftitle{font-size:40px;font-weight:800;letter-spacing:.04em;color:#f6ecdc;text-shadow:0 6px 26px rgba(0,0,0,.75)}
+  #front .fwrap{display:flex;flex-direction:column;align-items:center;text-align:center;gap:8px;max-width:min(88vw,420px)}
+  #front .ftitle{font-size:clamp(26px,9vw,40px);line-height:1.1;font-weight:800;letter-spacing:.04em;color:#f6ecdc;text-shadow:0 6px 26px rgba(0,0,0,.75)}
   #front .fsub{font-size:12.5px;color:rgba(246,236,220,.8);text-shadow:0 2px 12px rgba(0,0,0,.8)}
-  #fstart{margin-top:6px;font-family:inherit;font-size:15px;font-weight:800;color:#1b120a;
+  #fstart{margin-top:6px;font-family:inherit;font-size:15px;font-weight:800;color:#1b120a;max-width:100%;
     background:linear-gradient(180deg,#f4c568,#e2a53c);border:none;border-radius:12px;padding:11px 42px}
   #fstart:active{transform:scale(.97)}
+  #fstart:disabled{background:linear-gradient(180deg,rgba(120,104,74,.55),rgba(90,76,52,.55));color:rgba(246,236,220,.5);cursor:default}
   #garage{position:fixed;inset:0;z-index:55;display:none;align-items:center;justify-content:center;
     background:rgba(10,8,6,.72);backdrop-filter:blur(4px)}
   #garage.open{display:flex}
@@ -54,6 +60,10 @@
   #loading{position:fixed;inset:0;z-index:70;display:flex;align-items:center;justify-content:center;
     background:#0d0b08;font-size:14px;color:#c9b48c}
 #rstation{position:absolute;right:10px;bottom:96px;font-size:11px;color:#c9b48c;opacity:.85;max-width:160px;text-align:right}
+#fbar{width:min(210px,70vw);height:4px;margin:14px auto 6px;background:rgba(255,255,255,.13);border-radius:2px;overflow:hidden}
+#fbarfill{display:block;height:100%;width:0%;background:#e8c56a;transition:width .18s linear}
+#fpct{font-size:11px;color:#c9b48c;letter-spacing:.06em}
+#fbytes{direction:ltr;unicode-bidi:isolate;font-size:10.5px;color:rgba(201,180,140,.65);letter-spacing:.04em}
 </style>
 </head>
 <body>
@@ -87,7 +97,10 @@
   <div class="fwrap">
     <div class="ftitle">تشادي</div>
     <div class="fsub">توصيل بالهايلكس — من الشمال للجنوب</div>
-    <button id="fstart">ابدا</button>
+    <button id="fstart" disabled>ابدا</button>
+    <div id="fbar"><i id="fbarfill"></i></div>
+    <div id="fpct">0%</div>
+    <div id="fbytes">0.0 / 3.2 MB</div>
   </div>
 </div>
 
@@ -95,29 +108,58 @@
   // the two libraries are committed in chunks under the upload limit and joined here into
   // blob modules, so the build is self-hosted and needs no CDN at run time.
   (async () => {
-    const join = async (base, n) => {
-      const parts = [];
-      for (let i = 1; i <= n; i++) {
-        const r = await fetch(base + i + '.js', { cache: 'force-cache' });
-        if (!r.ok) throw new Error('chunk ' + base + i + ' ' + r.status);
-        parts.push(await r.text());
-      }
-      return URL.createObjectURL(new Blob(parts, { type: 'text/javascript' }));
+    // the old full-screen '…' overlay covered the front page, so the first thing on screen was
+    // a black rectangle. the front page carries the progress now; the overlay goes immediately.
+    const lo = document.getElementById('loading'); if (lo) lo.remove();
+    // the hud used to sit on top of the front page while the world was still loading: buttons
+    // and a speed readout floating over the title. it belongs to the game, so it waits for it.
+    const hudEl = document.getElementById('hud'); if (hudEl) hudEl.style.display = 'none';
+    const bar = document.getElementById('fbarfill'), pct = document.getElementById('fpct');
+    // three is what the first frame needs, so it goes first and the game starts the moment it
+    // lands. rapier is 2 MB of a 3.6 MB payload and only the truck needs it, so it downloads
+    // behind the first frame and hands its blob url to main.js through window.__rapierReady.
+    const threeUrls = [1, 2, 3].map(i => './vendor/three.part' + i + '.js');
+    const rapierUrls = [1, 2, 3, 4, 5].map(i => './vendor/rapier.part' + i + '.js');
+    const EXPECTED = 8 * 402 * 1024;
+    const byEl = document.getElementById('fbytes');
+    let done = 0;
+    const setP = (f, bytes) => {
+      const v = Math.max(0, Math.min(1, f));
+      if (bar) bar.style.width = (v * 100).toFixed(1) + '%';
+      if (pct) pct.textContent = Math.round(v * 100) + '%';
+      if (byEl && bytes != null) { const b = Math.min(bytes, EXPECTED); byEl.textContent = (b / 1048576).toFixed(1) + ' / ' + (EXPECTED / 1048576).toFixed(1) + ' MB'; }
+    };
+    const pull = async (urls) => {
+      const texts = new Array(urls.length);
+      await Promise.all(urls.map(async (u, i) => {
+        const r = await fetch(u, { cache: 'force-cache' });
+        if (!r.ok) throw new Error('chunk ' + u + ' ' + r.status);
+        const reader = r.body.getReader(), dec = new TextDecoder();
+        let out = '';
+        for (;;) {
+          const { value, done: end } = await reader.read();
+          if (end) break;
+          done += value.length; setP(done / EXPECTED, done);
+          out += dec.decode(value, { stream: true });
+        }
+        texts[i] = out + dec.decode();
+      }));
+      return URL.createObjectURL(new Blob(texts, { type: 'text/javascript' }));
     };
     try {
-      const three = await join('./vendor/three.part', 3);
-      const rapier = await join('./vendor/rapier.part', 5);
+      window.__rapierReady = pull(rapierUrls);          // starts now, awaited only by bootGame
+      window.__rapierReady.catch(() => {});             // never an unhandled rejection
+      const three = await pull(threeUrls);
       const im = document.createElement('script');
       im.type = 'importmap';
-      im.textContent = JSON.stringify({ imports: { three, rapier } });
+      im.textContent = JSON.stringify({ imports: { three } });
       document.head.appendChild(im);
       const m = document.createElement('script');
       m.type = 'module';
-      m.src = './src/main.js?v=20261225c';
+      m.src = './src/main.js?v=20261225d';
       document.body.appendChild(m);
     } catch (e) {
-      const l = document.getElementById('loading');
-      if (l) l.textContent = 'ERR ' + e.message;
+      if (pct) pct.textContent = 'ERR ' + e.message;
     }
   })();
 </script>
@@ -126,7 +168,13 @@
   addEventListener('error', e => { window.__errs.push(String(e.message)); });
   addEventListener('unhandledrejection', e => { window.__errs.push(String(e.reason && e.reason.message || e.reason)); });
   const iv = setInterval(() => {
-    if (window.__ready) { const l = document.getElementById('loading'); if (l) l.remove(); clearInterval(iv); }
+    if (window.__ready) {
+      const l = document.getElementById('loading'); if (l) l.remove();
+      const b = document.getElementById('fstart'); if (b) { b.disabled = false; b.textContent = 'ابدا'; }
+      const h = document.getElementById('hud'); if (h) h.style.display = '';
+      const p = document.getElementById('fpct'); if (p) p.textContent = 'جاهز';
+      clearInterval(iv);
+    }
   }, 60);
   setTimeout(() => {
     const l = document.getElementById('loading');
