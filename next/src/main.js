@@ -2,19 +2,19 @@
 // world first, then the truck on it. the ground mesh and the ground collider are the same
 // buffers; the truck is a rigid body with four raycast wheels from the first commit.
 import * as THREE from 'three';
-import { buildTerrain, heightAt } from './world/terrain.js?v=20261225m';
-import { branchPoints, branchPoints2 } from './world/road.js?v=20261225m';
-import { buildRoadMesh, buildBranch } from './world/roadmesh.js?v=20261225m';
-import { buildTown } from './world/town.js?v=20261225m';
-import { buildScatter } from './world/scatter.js?v=20261225m';
-import { buildTraffic } from './world/traffic.js?v=20261225m';
+import { buildTerrain, heightAt } from './world/terrain.js?v=20261225n';
+import { branchPoints, branchPoints2 } from './world/road.js?v=20261225n';
+import { buildRoadMesh, buildBranch } from './world/roadmesh.js?v=20261225n';
+import { buildTown } from './world/town.js?v=20261225n';
+import { buildScatter } from './world/scatter.js?v=20261225n';
+import { buildTraffic } from './world/traffic.js?v=20261225n';
 import { buildRange } from './world/range.js';
 import { loadMaterials } from './materials.js';
-import { roadAt, ROAD_HALF, nearestRoad } from './world/road.js?v=20261225m';
-import { buildHilux } from './vehicle/hilux.js?v=20261225m';
+import { roadAt, ROAD_HALF, nearestRoad } from './world/road.js?v=20261225n';
+import { buildHilux } from './vehicle/hilux.js?v=20261225n';
 import { createAudio } from './audio.js';
 import { createRadio } from './radio.js';
-import { roadDistance } from './world/road.js?v=20261225m';
+import { roadDistance } from './world/road.js?v=20261225n';
 
 const q = new URLSearchParams(location.search);
 
@@ -37,7 +37,7 @@ function fovFor(aspect) {
   const v = 2 * Math.atan(Math.tan(target / 2) / Math.max(0.4, aspect));
   return Math.max(62, Math.min(78, v * 180 / Math.PI));
 }
-const camera = new THREE.PerspectiveCamera(fovFor(innerWidth / innerHeight), innerWidth / innerHeight, 0.3, 16000);
+const camera = new THREE.PerspectiveCamera(fovFor(innerWidth / innerHeight), innerWidth / innerHeight, 0.3, 19000);
 
 // ---------------------------------------------------------------- light
 // Chad at 58 degrees of sun: hot, high, pale. exposure stays under the clip so the sand keeps
@@ -119,11 +119,11 @@ scene.add(buildBranch(branchPoints2, 'branch-west'));
 // not a hop. one town sits off the main line on the branch track, so the country is not a single
 // string of towns along one road.
 const TOWN_DEFS = [
-  { t: 0.05 },
+  { t: 0.035 },
   { t: 0.50, loop: 1 },   // off the trunk, east loop
   { t: 0.50, loop: 2 },   // off the trunk, west loop
-  { t: 0.78 },
-  { t: 0.95 },
+  { t: 0.74 },
+  { t: 0.985 },
 ];
 const START_T = 0.26;
 const TOWNS = TOWN_DEFS.map((d, i) => {
