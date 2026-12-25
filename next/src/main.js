@@ -2,18 +2,19 @@
 // world first, then the truck on it. the ground mesh and the ground collider are the same
 // buffers; the truck is a rigid body with four raycast wheels from the first commit.
 import * as THREE from 'three';
-import { buildTerrain, heightAt } from './world/terrain.js?v=20261225f';
-import { buildRoadMesh } from './world/roadmesh.js?v=20261225c';
-import { buildTown } from './world/town.js?v=20261225b';
-import { buildScatter } from './world/scatter.js';
-import { buildTraffic } from './world/traffic.js';
+import { buildTerrain, heightAt } from './world/terrain.js?v=20261225h';
+import { branchPoints } from './world/road.js?v=20261225h';
+import { buildRoadMesh, buildBranch } from './world/roadmesh.js?v=20261225h';
+import { buildTown } from './world/town.js?v=20261225h';
+import { buildScatter } from './world/scatter.js?v=20261225h';
+import { buildTraffic } from './world/traffic.js?v=20261225h';
 import { buildRange } from './world/range.js';
 import { loadMaterials } from './materials.js';
-import { roadAt, ROAD_HALF } from './world/road.js';
+import { roadAt, ROAD_HALF } from './world/road.js?v=20261225h';
 import { buildHilux } from './vehicle/hilux.js?v=20261225g';
 import { createAudio } from './audio.js';
 import { createRadio } from './radio.js';
-import { roadDistance } from './world/road.js';
+import { roadDistance } from './world/road.js?v=20261225h';
 
 const q = new URLSearchParams(location.search);
 
@@ -111,13 +112,25 @@ scene.add(terrain.mesh);
 scene.add(buildRange(sunDir));
 const roadMesh = buildRoadMesh();
 scene.add(roadMesh);
+scene.add(buildBranch());
 
-// seven towns down the road, north to south, each with its own size and mud
-const START_T = 0.62;
-const TOWN_T = [0.03, 0.16, 0.30, 0.45, 0.62, 0.78, 0.93];
-const TOWNS = TOWN_T.map((t, i) => {
-  const big = i === 3 || i === 6;
-  const town = buildTown(t, { span: big ? 70 : 44 + i * 3, seed: 4242 + i * 97, big });
+// towns across the network, north to south. the gaps are long on purpose: a delivery is a drive,
+// not a hop. one town sits off the main line on the branch track, so the country is not a single
+// string of towns along one road.
+const TOWN_DEFS = [
+  { t: 0.05, branch: false },
+  { t: 0.26, branch: false },
+  { t: 0.50, branch: true },
+  { t: 0.68, branch: false },
+  { t: 0.93, branch: false },
+];
+const START_T = 0.26;
+const TOWNS = TOWN_DEFS.map((d, i) => {
+  const big = i === 3;
+  const town = buildTown(d.t, {
+    pts: d.branch ? branchPoints : undefined,
+    span: big ? 70 : 44 + i * 3, seed: 4242 + i * 97, big,
+  });
   scene.add(town.group);
   return town;
 });
@@ -273,7 +286,7 @@ const NAMES = ['أوزو', 'فاية', 'فدا', 'أبشي', 'أتي', 'مندو
 const CARGOS = [['تمر', 1.0], ['أكياس دخن', 1.0], ['بصل و طماطم', 0.95], ['دجاج حي', 1.12],
   ['براميل بترول', 1.28], ['أسمنت', 1.15], ['أدوية', 1.32], ['قطع غيار', 1.08]];
 const money0 = Number(localStorage.getItem('tchadi_money') || 12000);
-const game = { money: money0, from: 4, to: 5, cargo: 'تمر', clock: 0, left: 0, dist: 0, done: 0 };
+const game = { money: money0, from: 1, to: 2, cargo: 'تمر', clock: 0, left: 0, dist: 0, done: 0 };
 const elDest = document.getElementById('jdest'), elDist = document.getElementById('jdist'),
       elMoney = document.getElementById('jmoney'), elTime = document.getElementById('jtime');
 
