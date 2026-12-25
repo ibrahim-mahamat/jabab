@@ -5,7 +5,7 @@ import { baseHeight, HALF } from './ground.js';
 import { clamp } from './noise.js';
 
 const STEP = 8;                       // metres between samples
-const Z0 = HALF - 40, Z1 = -HALF + 40;
+const Z0 = HALF - 1150, Z1 = -HALF + 1150;   // the road stops well short of the rim dunes
 const N = Math.floor((Z0 - Z1) / STEP);
 
 export const ROAD_HALF = 2.95;        // tarmac half width, 5.9 m surface

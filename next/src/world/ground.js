@@ -28,6 +28,25 @@ export function baseHeight(x, z) {
   const south = smoothstep(-400, -1700, z);
   h *= 1 - 0.62 * south;
   h += south * (fbm(x * 0.003, z * 0.003, 2) - 0.5) * 1.6;
+
+  // the rim: the ground has to end somewhere. rather than a wall, the last kilometre climbs into
+  // the dunes and rock that ring the Sahel. three things keep it from reading as a fence: the
+  // foot is a long gentle rise, the crest is broken into separate dunes by a noise ridge that
+  // runs along the edge, and the steepest part is a slip face only at the very top.
+  {
+    const edge = HALF - Math.max(Math.abs(x), Math.abs(z));   // metres inside the edge of the ground
+    const RIM = 800;
+    if (edge < RIM) {
+      const u = 1 - edge / RIM;                                // 0 at the foot, 1 at the edge itself
+      const foot = smoothstep(0.10, 0.86, u);
+      const along = (Math.abs(x) > Math.abs(z)) ? z : x;       // position along the rim
+      const dunes = 0.55 + 0.55 * fbm(along * 0.0021 + 4.4, edge * 0.0016, 3)
+                  + 0.22 * Math.sin(along * 0.0042 + 1.7);
+      const crest = smoothstep(0.80, 1.0, u) * (0.65 + 0.55 * fbm(along * 0.0045 - 2.1, edge * 0.003, 2));
+      h += 78 * foot * foot * dunes;
+      h += 52 * crest;
+    }
+  }
   return h;
 }
 

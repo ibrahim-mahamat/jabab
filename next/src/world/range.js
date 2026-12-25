@@ -14,8 +14,8 @@ function ridged2(x, z, s) {
 }
 
 export function buildRange() {
-  const ROWS = 52, COLS = 560;
-  const R0 = 2000, R1 = 11800;
+  const ROWS = 40, COLS = 480;
+  const R0 = 10400, R1 = 15000;   // entirely outside the ground: the ring must never pass through the map
   const radius = (i) => R0 + (R1 - R0) * Math.pow(i / (ROWS - 1), 2.0);
 
   const pos = new Float32Array(ROWS * (COLS + 1) * 3);
@@ -36,10 +36,11 @@ export function buildRange() {
       // the apron takes the ground's own height at the edge of the terrain, not the height under
       // the ring: past the ground mesh heightAt is undefined and the foot dropped below the
       // horizon, which opened a strip of sky between the plain and the hills.
-      const rr = Math.min(r, 4600);
-      const foot = heightAt(Math.cos(a) * rr, Math.sin(a) * rr) - 0.6
-                 + smoothstep(2900, 4300, r) * 55;   // lifted past the edge of the height field so
-                 // it fills the sliver of sky between the plain and the hills
+      const rr = Math.min(r, 7000);
+      // the foot sits at the ground's own height at the edge of the height field and is never
+      // lifted: the ring is now far outside the map, so a foot at ground height is hidden behind
+      // the ground's silhouette and the ridge above it reads as a continuous skyline.
+      const foot = heightAt(Math.cos(a) * rr, Math.sin(a) * rr) - 0.6;
       const northness = smoothstep(-0.35, 0.80, Math.sin(a));
       const amp = 30 + northness * 360 + 70 * vnoise(a * 2.1, 7.1);
       // ridges in world space, three scales, so the range has real crags and not one repeated
@@ -51,7 +52,10 @@ export function buildRange() {
       n += 0.08 * fbm(x * 0.011, z * 0.011, 2);
       const rise = smoothstep(4300, 5600, r);   // the hills start beyond anything the truck can reach: at 2100 m the ring began inside the drivable world, and from there it was a wall across the sky
       const peak = foot + rise * amp * (0.22 + 1.15 * n);
-      const h = foot + (peak - foot) * rise;
+      // the skirt: the ring's bottom row sits 420 m under the foot, so its lower edge is hidden
+      // behind the ground's own silhouette and no strip of sky can show beneath the hills
+      const base = foot - 420;
+      const h = base + (peak - base) * rise;
       pos[k * 3] = x; pos[k * 3 + 1] = h; pos[k * 3 + 2] = z;
 
       // albedo: warm dust-stone, varied by the same noise so it is not one tone, and matched to

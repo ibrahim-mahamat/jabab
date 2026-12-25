@@ -1,7 +1,7 @@
 // traffic: pickups and minibuses moving along the road. kinematic bodies, so the truck can hit
 // them and they hold their line. he named "no cars" as one of the things missing.
 import * as THREE from 'three';
-import { roadPoints, ROAD_HALF } from './road.js?v=20261225l';
+import { roadPoints, ROAD_HALF } from './road.js?v=20261225m';
 import { heightAt } from './terrain.js';
 import { rng } from './noise.js';
 
