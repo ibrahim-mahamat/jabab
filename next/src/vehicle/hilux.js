@@ -2,7 +2,7 @@
 // a set of boxes on the rigid body; the wheels are read back from the solver every frame, so
 // the truck sits on the ground it is drawn on.
 import * as THREE from 'three';
-import { loadTruckModel } from './truckmodel.js';
+import { loadTruckModel, TRUCK_TYRE_NODES } from './truckmodel.js';
 
 const W = 0.92, H = 0.34, L = 2.45;          // chassis half extents
 const WHEEL_R = 0.385;
@@ -379,6 +379,7 @@ export function buildHilux(RAPIER, world, start, tune = {}) {
     group.add(g);
     wheels.push(g);
   }
+  window.__wheels = wheels;
 
   // --- physics
   // one rigid body, four raycast wheels. the suspension is a spring-damper on each ray,
@@ -485,6 +486,10 @@ export function buildHilux(RAPIER, world, start, tune = {}) {
       state.wheelSpin += (state.speed / WHEEL_R) * dt;
       g.children.forEach(ch => { ch.rotation.x = state.wheelSpin; });
     }
+    for (const m of tyreMeshes) {
+      m.rotation.y = m.userData.front ? state.steer : 0;
+      m.rotation.x = state.wheelSpin;
+    }
     state.contacts = contacts;
 
     const p = body.translation();
@@ -505,16 +510,37 @@ export function buildHilux(RAPIER, world, start, tune = {}) {
   }
   function afterStep() {}
   let truckModel = null;
-  loadTruckModel('./').then(({ group: tm, mats }) => {
+  let tyreMeshes = [];
+  loadTruckModel('./assets/').then(({ group: tm, mats, byName }) => {
     tm.scale.setScalar(0.927);
-    tm.position.set(0, -0.685, 0);
+    // seated on the solver's contact patch: the model's wheels touch y = 0 in model space, and
+    // the solver's tyres bottom out at -0.945 in body space. the 0.203 shift puts the model's
+    // axles on the solver's axles (both are 3.05 m apart, the model sat that much forward).
+    tm.position.set(0, -0.945, -0.203);
     tm.rotation.y = Math.PI;   // the model's nose points -z; ours points +z
     group.add(tm);
     for (const m of legacyBody) m.visible = false;
     for (const w of wheels) w.visible = false;
+    // our paint and dust over the model's own exterior map: the same dusty off-white the
+    // built body wears, so the model sits in the same world as the road and the towns.
+    const ex = mats[0];
+    if (ex) { ex.color.setHex(0xcdc7b8); ex.roughness = 0.52; ex.metalness = 0.18; ex.envMapIntensity = 0.6; }
+    // the model's own tyres are the visible ones, so they are the ones the solver drives:
+    // each geometry is re-centred on its own hub, so a rotation spins the tyre instead of
+    // swinging it round the model origin, and the front pair can steer about its hub.
+    for (const n of TRUCK_TYRE_NODES) for (const m of byName[n] || []) {
+      m.geometry.computeBoundingBox();
+      const c = m.geometry.boundingBox.getCenter(new THREE.Vector3());
+      m.geometry.translate(-c.x, -c.y, -c.z);
+      m.position.copy(c);
+      m.rotation.order = 'YXZ';
+      m.userData.front = c.z < 0;   // the model's nose is -z
+      tyreMeshes.push(m);
+    }
     truckModel = tm;
     window.__truckModel = tm;
     window.__truckModelMats = mats;
+    window.__tyreMeshes = tyreMeshes;
   }).catch(e => { window.__truckModelErr = String(e && e.message || e); });
 
   return { group, body, update, afterStep, updateGauges, state, tune: TUNE, setOutfit };
