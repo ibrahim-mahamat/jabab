@@ -185,7 +185,10 @@ export function buildTown(t, opts = {}) {
         // of nothing sitting on the wall with daylight under its overhang, which is what made
         // every house look like it was wearing a tray.
         const rth = 0.26 + rand() * 0.12;
-        roofs.push({ x: s.x, y: y + h + rth * 0.5, z: s.z, w: w * 1.06, h: rth, d: d * 1.06, rot, col });
+        // the deck is mud plaster, a good deal darker than the wall: at this sun a wall-coloured
+        // roof deck blows out to white and the house reads as a slab of paper on a box
+        const deck = new THREE.Color(col).multiplyScalar(0.34).getHex();
+        roofs.push({ x: s.x, y: y + h + rth * 0.5, z: s.z, w: w * 1.06, h: rth, d: d * 1.06, rot, col: deck });
         const co2 = Math.cos(rot), si2 = Math.sin(rot);
         const rimAt = (ox, oz, ww, dd, yy, hh, cc) => rims.push({ x: s.x + ox * co2 + oz * si2, z: s.z - ox * si2 + oz * co2, y: yy, w: ww, h: hh, d: dd, rot, col: cc });
         // fascia: a darker band hanging off the slab's edge, so the roof has a lip you can see
@@ -195,9 +198,9 @@ export function buildTown(t, opts = {}) {
         rimAt(0, -d * 0.53, w * 1.06, fw, fy, fh, fc); rimAt(0, d * 0.53, w * 1.06, fw, fy, fh, fc);
         rimAt(-w * 0.53, 0, fw, d * 1.06, fy, fh, fc); rimAt(w * 0.53, 0, fw, d * 1.06, fy, fh, fc);
         // parapet rim, height varied house to house, so the top edge of the street is ragged
-        const rt = 0.13 + rand() * 0.26, rr = 0.14;
+        const rt = 0.12 + rand() * 0.16, rr = 0.14;
         const ry = y + h + rth + rt * 0.5;
-        const rc = new THREE.Color(col).multiplyScalar(0.80).getHex();
+        const rc = new THREE.Color(col).multiplyScalar(0.42).getHex();
         rimAt(0, -d * 0.53, w * 1.06, rr, ry, rt, rc); rimAt(0, d * 0.53, w * 1.06, rr, ry, rt, rc);
         rimAt(-w * 0.53, 0, rr, d * 1.06, ry, rt, rc); rimAt(w * 0.53, 0, rr, d * 1.06, ry, rt, rc);
         // a stair-head on some roofs: the one thing that reliably breaks a row of level tops
