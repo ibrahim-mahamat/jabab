@@ -14,8 +14,8 @@ function ridged2(x, z, s) {
 }
 
 export function buildRange() {
-  const ROWS = 44, COLS = 420;
-  const R0 = 1400, R1 = 7200;
+  const ROWS = 52, COLS = 560;
+  const R0 = 2000, R1 = 11800;
   const radius = (i) => R0 + (R1 - R0) * Math.pow(i / (ROWS - 1), 2.0);
 
   const pos = new Float32Array(ROWS * (COLS + 1) * 3);
@@ -36,7 +36,7 @@ export function buildRange() {
       // the apron takes the ground's own height at the edge of the terrain, not the height under
       // the ring: past the ground mesh heightAt is undefined and the foot dropped below the
       // horizon, which opened a strip of sky between the plain and the hills.
-      const rr = Math.min(r, 2880);
+      const rr = Math.min(r, 4600);
       const foot = heightAt(Math.cos(a) * rr, Math.sin(a) * rr) - 0.6
                  + smoothstep(2900, 4300, r) * 55;   // lifted past the edge of the height field so
                  // it fills the sliver of sky between the plain and the hills

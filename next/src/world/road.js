@@ -35,11 +35,12 @@ export const roadPoints = (() => {
   return pts;
 })();
 
-// the branch: a loop that leaves the trunk, runs east across the plain and rejoins it further
-// south, so towns can sit off the main line instead of every one being strung along it.
-export const branchPoints = (() => {
-  const i0 = Math.round(0.34 * (roadPoints.length - 1));
-  const i1 = Math.round(0.50 * (roadPoints.length - 1));
+// the branches: loops that leave the trunk, run out across the plain on one side and rejoin it
+// further south, so towns can sit off the main line - one on each side, so the network reads as
+// left and right rather than one town hanging off a single loop.
+function makeLoop(t0, t1, side, bulgeM) {
+  const i0 = Math.round(t0 * (roadPoints.length - 1));
+  const i1 = Math.round(t1 * (roadPoints.length - 1));
   const out = [];
   const n = i1 - i0;
   for (let k = 0; k <= n; k++) {
@@ -48,7 +49,7 @@ export const branchPoints = (() => {
     const dx = b.x - a.x, dz = b.z - a.z;
     const len = Math.hypot(dx, dz) || 1;
     const nx = -dz / len, nz = dx / len;
-    const bulge = 620 * Math.sin(Math.PI * u);
+    const bulge = side * bulgeM * Math.sin(Math.PI * u);
     out.push({ x: a.x + nx * bulge, z: a.z + nz * bulge, y: 0, t: u });
   }
   const raw = out.map(p => baseHeight(p.x, p.z));
@@ -59,9 +60,12 @@ export const branchPoints = (() => {
     out[i].y = sum / cnt;
   }
   return out;
-})();
+}
 
-export const roads = [roadPoints, branchPoints];
+export const branchPoints = makeLoop(0.34, 0.50, 1, 620);   // east of the trunk
+export const branchPoints2 = makeLoop(0.56, 0.74, -1, 620);  // west of the trunk
+
+export const roads = [roadPoints, branchPoints, branchPoints2];
 
 // bucket index so distance queries are O(1) instead of a scan of 1000 points
 const CELL = 48;

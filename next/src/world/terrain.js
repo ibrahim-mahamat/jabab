@@ -2,7 +2,7 @@
 // once here, and the collider is handed the identical position and index arrays.
 import * as THREE from 'three';
 import { baseHeight, WORLD, HALF, GRID, latitude } from './ground.js';
-import { nearestRoad, ROAD_HALF } from './road.js?v=20261225h';
+import { nearestRoad, ROAD_HALF } from './road.js?v=20261225l';
 import { clamp, smoothstep, vnoise, fbm } from './noise.js';
 import { MATS } from '../materials.js';
 

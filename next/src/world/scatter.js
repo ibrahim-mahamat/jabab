@@ -2,7 +2,7 @@
 // from [corridor + its own size + margin, far], so no rock can ever be in the lane and there
 // is no rejection loop and no audit to run afterwards.
 import * as THREE from 'three';
-import { roadPoints, ROAD_HALF } from './road.js?v=20261225h';
+import { roadPoints, ROAD_HALF } from './road.js?v=20261225l';
 import { heightAt } from './terrain.js';
 import { latitude } from './ground.js';
 import { rng } from './noise.js';

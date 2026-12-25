@@ -2,9 +2,9 @@
 // the north, a flatter dusty middle, and a low green plain in the south.
 import { fbm, smoothstep, vnoise } from './noise.js';
 
-export const WORLD = 8600;          // metres across: the plain has to reach the hills at 4300 m, or a strip of sky shows between them
+export const WORLD = 14000;         // metres across: the plain has to reach the hills at 7000 m, or a strip of sky shows between them
 export const HALF = WORLD / 2;
-export const GRID = 384;            // height field resolution, ~22 m cells
+export const GRID = 640;            // height field resolution, ~22 m cells at the 14 km span
 
 export function baseHeight(x, z) {
   let h = 0;

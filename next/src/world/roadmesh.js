@@ -2,7 +2,7 @@
 // the ground uses, so it is flush with the terrain by construction.
 import * as THREE from 'three';
 import { MATS } from '../materials.js';
-import { roadPoints, branchPoints, ROAD_HALF } from './road.js?v=20261225h';
+import { roadPoints, branchPoints, ROAD_HALF } from './road.js?v=20261225l';
 import { heightAt } from './terrain.js';
 import { latitude } from './ground.js';
 import { vnoise, smoothstep } from './noise.js';
@@ -206,9 +206,9 @@ function buildTrack(pts) {
   return m;
 }
 
-export function buildBranch() {
+export function buildBranch(pts = branchPoints, name = 'branch') {
   const g = new THREE.Group();
-  g.name = 'branch';
-  g.add(buildTrack(branchPoints));
+  g.name = name;
+  g.add(buildTrack(pts));
   return g;
 }
