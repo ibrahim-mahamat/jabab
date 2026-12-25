@@ -11,7 +11,7 @@ import { buildTraffic } from './world/traffic.js?v=20261225n';
 import { buildRange } from './world/range.js';
 import { loadMaterials } from './materials.js';
 import { roadAt, ROAD_HALF, nearestRoad } from './world/road.js?v=20261225n';
-import { buildHilux } from './vehicle/hilux.js?v=20261225p';
+import { buildHilux } from './vehicle/hilux.js?v=20261225q';
 import { createAudio } from './audio.js';
 import { createRadio } from './radio.js';
 import { roadDistance } from './world/road.js?v=20261225n';
@@ -398,6 +398,10 @@ const gEng = document.getElementById('gEng'), gTyre = document.getElementById('g
 const gClothName = document.getElementById('gClothName'), gCloth = document.getElementById('gCloth'), bCloth = document.getElementById('bCloth');
 const bEng = document.getElementById('bEng'), bTyre = document.getElementById('bTyre'), bVeh = document.getElementById('bVeh');
 function paintGarage() {
+  // the wallet belongs in here: a shop that shows prices but not your money is a guessing game
+  const gw = document.getElementById('gWallet');
+  if (gw) gw.textContent = G.money.toLocaleString('en-US') + ' قرش';
+  const afford = (el, ok, done) => { if (!el) return; el.classList.toggle('off', !ok && !done); };
   if (gEng) gEng.textContent = G.eng + ' / 3';
   if (gTyre) gTyre.textContent = G.tyre + ' / 3';
   if (bEng) bEng.textContent = G.eng >= 3 ? 'تم' : engCost().toLocaleString('en-US');
@@ -409,6 +413,10 @@ function paintGarage() {
   game.money = G.money;
   const jm = document.getElementById('jmoney'); if (jm) jm.textContent = G.money.toLocaleString('en-US');
   if (bVeh) bVeh.textContent = G.veh ? 'تم' : '110,000';
+  afford(bEng, G.money >= engCost(), G.eng >= 3);
+  afford(bTyre, G.money >= tyreCost(), G.tyre >= 3);
+  afford(bCloth, G.money >= outfit.cost || (G.owned || []).includes(G.outfit | 0), false);
+  afford(bVeh, G.money >= 110000, !!G.veh);
 }
 hilux.setOutfit((OUTFITS[G.outfit | 0] || OUTFITS[0]).color);
 paintGarage();
