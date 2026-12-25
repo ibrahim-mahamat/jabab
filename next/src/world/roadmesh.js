@@ -10,8 +10,8 @@ import { vnoise, smoothstep } from './noise.js';
 export function buildRoadMesh() {
   const pos = [], col = [], idx = [];
   const c = new THREE.Color();
-  const tar = new THREE.Color(0.98, 0.96, 0.93);   // a NEUTRAL multiplier: the asphalt albedo map already owns the tone
-  const tarWorn = new THREE.Color(1.22, 1.18, 1.12);
+  const tar = new THREE.Color(0.94, 0.945, 0.95);   // a NEUTRAL multiplier: the asphalt albedo map already owns the tone
+  const tarWorn = new THREE.Color(0.80, 0.80, 0.79);
   const dirt = new THREE.Color(0.60, 0.485, 0.35);
   const SH = 0.75;  // shoulder width each side, narrow so the paved edge is the road edge
   const rows = roadPoints.length;
@@ -22,7 +22,12 @@ export function buildRoadMesh() {
     const len = Math.hypot(dx, dz) || 1;
     const nx = -dz / len, nz = dx / len;          // across the road
     const lat = latitude(p.z);
-    const paved = smoothstep(0.05, 0.13, lat);     // only the far north stays dirt, per his rule
+    // tarmac town to town, dirt only in the mountains at the very top of the map. this is a
+    // z rule, not the latitude() ramp: latitude also drives ground colour and vegetation, so
+    // widening it there would have turned the whole north green. the road keeps its own line.
+    // z 4300 is the north edge; by z 2900 it is tarmac, so the northernmost town (z ~4040) is
+    // the one dirt town and every other town is paved.
+    const paved = smoothstep(4300, 2900, p.z);
     for (let s = -1; s <= 1; s += 2) {
       const w = (ROAD_HALF + SH) * s;
       const x = p.x + nx * w, z = p.z + nz * w;
@@ -101,13 +106,19 @@ export function buildRoadMesh() {
   roadTex.colorSpace = THREE.SRGBColorSpace;
   roadTex.anisotropy = 4;
   const asp = MATS.asphalt || {};
-  if (asp.map) asp.map.repeat.set(6, 1);
+  // tiling: the uv runs 0..1 across the road and one unit per 30 m along it, so the two axes
+  // need different repeats to land on a square patch of ground. 3 across and 10 along puts a
+  // tile every ~2.5 m each way: fine enough that the aggregate reads at the wheel, coarse
+  // enough that it does not shimmer at distance. The old 6 x 1 stretched one tile over 30 m of
+  // road, which is why the tarmac was a flat wash with no surface in it.
+  const rep = (t) => { if (!t) return null; const c = t.clone(); c.wrapS = c.wrapT = THREE.RepeatWrapping; c.repeat.set(3, 10); c.needsUpdate = true; return c; };
+  const aspMap = rep(asp.map), aspNrm = rep(asp.normalMap), aspRgh = rep(asp.roughnessMap);
   const mat = new THREE.MeshStandardMaterial({
-    vertexColors: true, map: asp.map || roadTex, roughness: 1.0, metalness: 0, side: THREE.DoubleSide,
+    vertexColors: true, map: aspMap || roadTex, roughness: 0.92, metalness: 0, side: THREE.DoubleSide,
     envMapIntensity: 0.10,
-    normalMap: asp.normalMap || null, normalScale: new THREE.Vector2(0.9, 0.9),
-    roughnessMap: asp.roughnessMap || null,
-    color: new THREE.Color(1.15, 1.12, 1.08),
+    normalMap: aspNrm || null, normalScale: new THREE.Vector2(2.1, 2.1),
+    roughnessMap: aspRgh || null,
+    color: new THREE.Color(1.0, 1.0, 1.0),
   });
   const mesh = new THREE.Mesh(geo, mat);
   mesh.receiveShadow = true;
