@@ -308,6 +308,17 @@ function newJob() {
 }
 newJob();
 
+// the delivery itself needs a moment on screen: without it the money counter just jumps and the
+// player never sees what the run paid. the line lives in the hud and fades on its own.
+function showPayout(amount, town) {
+  const el = document.getElementById('jpay');
+  if (!el) return;
+  el.textContent = '+' + amount.toLocaleString('en-US') + ' قرش · تم التسليم في ' + town;
+  el.style.opacity = '1';
+  clearTimeout(el._t);
+  el._t = setTimeout(() => { el.style.opacity = '0'; }, 2800);
+}
+
 function tickJob(dt) {
   const b = TOWNS[game.to];
   const p = hilux.group.position;
@@ -318,8 +329,10 @@ function tickJob(dt) {
   if (elTime) elTime.textContent = Math.max(0, Math.round(game.left)) + ' ث';
   if (elMoney) elMoney.textContent = game.money.toLocaleString('en-US');
   if (d < 90) {
-    G.money += game.payout; game.money = G.money;
+    const paid = game.payout, paidTown = NAMES[game.to];
+    G.money += paid; game.money = G.money;
     game.done++;
+    showPayout(paid, paidTown);
     localStorage.setItem('tchadi_money', String(game.money));
     newJob();
   } else if (game.left <= 0) {
