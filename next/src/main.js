@@ -8,6 +8,8 @@ import { buildRoadMesh } from './world/roadmesh.js';
 import { buildTown } from './world/town.js';
 import { buildScatter } from './world/scatter.js';
 import { buildTraffic } from './world/traffic.js';
+import { buildRange } from './world/range.js';
+import { loadMaterials } from './materials.js';
 import { roadAt, ROAD_HALF } from './world/road.js';
 import { buildHilux } from './vehicle/hilux.js?v=20261224c';
 import { createAudio } from './audio.js';
@@ -24,7 +26,7 @@ renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
 renderer.setSize(innerWidth, innerHeight);
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
-renderer.toneMappingExposure = 0.92;
+renderer.toneMappingExposure = 1.18;
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 document.body.appendChild(renderer.domElement);
@@ -42,24 +44,24 @@ const camera = new THREE.PerspectiveCamera(fovFor(innerWidth / innerHeight), inn
 // ---------------------------------------------------------------- light
 // Chad at 58 degrees of sun: hot, high, pale. exposure stays under the clip so the sand keeps
 // its tone instead of burning to paper white.
-const SUN_EL = 58 * Math.PI / 180, SUN_AZ = 205 * Math.PI / 180;
+const SUN_EL = 72 * Math.PI / 180, SUN_AZ = 236 * Math.PI / 180;   // Chad at midday, not late afternoon
 const sunDir = new THREE.Vector3(
   Math.cos(SUN_EL) * Math.sin(SUN_AZ), Math.sin(SUN_EL), -Math.cos(SUN_EL) * Math.cos(SUN_AZ)
 ).normalize();
-const sun = new THREE.DirectionalLight(0xffd0a0, 4.2);
+const sun = new THREE.DirectionalLight(0xffd3a6, 3.2);
 sun.position.copy(sunDir).multiplyScalar(400);
 sun.castShadow = true;
 sun.shadow.mapSize.set(2048, 2048);
 const sc = sun.shadow.camera;
-sc.left = -90; sc.right = 90; sc.top = 90; sc.bottom = -90; sc.near = 1; sc.far = 900;
-sun.shadow.bias = -0.0006;
+sc.left = -48; sc.right = 48; sc.top = 48; sc.bottom = -48; sc.near = 1; sc.far = 620;
+sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.02;
 scene.add(sun, sun.target);
-scene.add(new THREE.HemisphereLight(0xd8c49a, 0xa4713c, 1.02));
-scene.add(new THREE.AmbientLight(0xb98a52, 0.52));
-scene.fog = new THREE.FogExp2(0xcdb58f, 0.00013);
+scene.add(new THREE.HemisphereLight(0xe4eaf0, 0xbda58a, 1.62));
+scene.add(new THREE.AmbientLight(0xd8cab0, 0.44));
+scene.fog = new THREE.FogExp2(0xc4b092, 0.00011);   // haze carries the sand tone, not a grey line
 
 // ---------------------------------------------------------------- sky
-const skyUniforms = { uSun: { value: sunDir }, uZenith: { value: new THREE.Color(0x2c6bb0) }, uHorizon: { value: new THREE.Color(0xd8d2c2) } };
+const skyUniforms = { uSun: { value: sunDir }, uZenith: { value: new THREE.Color(0x2f70cf) }, uHorizon: { value: new THREE.Color(0xe3dccb) } };
 const sky = new THREE.Mesh(
   new THREE.SphereGeometry(6000, 32, 20),
   new THREE.ShaderMaterial({
@@ -67,7 +69,16 @@ const sky = new THREE.Mesh(
     vertexShader: 'varying vec3 vD; void main(){ vD = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }',
     fragmentShader: `varying vec3 vD; uniform vec3 uSun, uZenith, uHorizon;
       void main(){ vec3 d = normalize(vD); float up = clamp(d.y, 0.0, 1.0);
-        vec3 col = mix(uHorizon, uZenith, pow(up, 0.62));
+        vec3 col = mix(uHorizon, uZenith, pow(up, 0.24));   // with a 24deg lens only 0-12deg of sky is in frame: the blue has to arrive inside that
+        // dust haze sitting on the horizon, the way the air reads over the Sahel at this hour
+        col = mix(col, uHorizon * vec3(1.02, 1.0, 0.96), smoothstep(0.07, 0.0, up) * 0.14);
+        // thin high cloud: two crossed streaks, kept faint so it reads as air, not weather
+        vec2 cu = d.xz / max(d.y, 0.22);
+        float c1 = sin(cu.x * 1.9 + sin(cu.y * 1.1) * 2.3) * sin(cu.y * 2.7 + sin(cu.x * 0.9) * 1.6);
+        float c2 = sin(cu.x * 4.3 - cu.y * 1.6 + 1.9) * sin(cu.y * 5.1 + cu.x * 1.3);
+        float cl = smoothstep(0.55, 0.98, c1) * 0.5 + smoothstep(0.72, 0.99, c2) * 0.28;
+        cl *= smoothstep(0.42, 0.70, up) * (1.0 - smoothstep(0.86, 0.99, up));   // high thin wisps only: near the horizon it read as a brown dust band
+        col = mix(col, vec3(0.94, 0.965, 1.0), cl * 0.22);
         float sd = max(dot(d, uSun), 0.0);
         col += vec3(1.0,0.72,0.44) * pow(sd, 60.0) * 0.25;
         col += vec3(1.0,0.92,0.78) * smoothstep(0.9995, 0.9999, sd) * 1.2;
@@ -77,9 +88,30 @@ const sky = new THREE.Mesh(
 sky.frustumCulled = false;
 scene.add(sky);
 
+// an environment map built from the same colours as the sky, so paint, glass and metal have
+// something to reflect. without it every surface reads as flat plastic.
+{
+  const c = document.createElement('canvas'); c.width = 64; c.height = 32;
+  const g = c.getContext('2d');
+  const grd = g.createLinearGradient(0, 0, 0, 32);
+  grd.addColorStop(0.0, '#2a63b8'); grd.addColorStop(0.42, '#9fbfe0');
+  grd.addColorStop(0.52, '#e8ddc8'); grd.addColorStop(0.62, '#c9a878');
+  grd.addColorStop(1.0, '#8a6a45');
+  g.fillStyle = grd; g.fillRect(0, 0, 64, 32);
+  const tex = new THREE.CanvasTexture(c);
+  tex.mapping = THREE.EquirectangularReflectionMapping;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  const pmrem = new THREE.PMREMGenerator(renderer);
+  scene.environment = pmrem.fromEquirectangular(tex).texture;
+  scene.environmentIntensity = 0.75;
+  tex.dispose(); pmrem.dispose();
+}
+
 // ---------------------------------------------------------------- world
+loadMaterials();
 const terrain = buildTerrain();
 scene.add(terrain.mesh);
+scene.add(buildRange(sunDir));
 const roadMesh = buildRoadMesh();
 scene.add(roadMesh);
 
@@ -92,6 +124,67 @@ const TOWNS = TOWN_T.map((t, i) => {
   scene.add(town.group);
   return town;
 });
+
+// ---------------------------------------------------------------- draw calls
+// seven towns each built their own instanced set per prop type. the same box with the same
+// material seven times over is seven draw calls for one thing. merge every instanced mesh that
+// shares a geometry and a material signature into one, so the town is a handful of calls.
+function mergeTownInstances(groups) {
+  // colour is left out of the signature on purpose: each town tints its own mud, and that tint
+  // is baked into the merged instance colours below, so a different palette is not a different
+  // draw call.
+  const sig = (m) => JSON.stringify({
+    map: m.map ? m.map.uuid : '', normalMap: m.normalMap ? m.normalMap.uuid : '',
+    rgh: m.roughnessMap ? m.roughnessMap.uuid : '',
+    r: m.roughness, mt: m.metalness, vc: !!m.vertexColors, tr: !!m.transparent,
+    op: m.opacity, sd: m.side, fs: !!m.flatShading, at: m.alphaTest,
+  });
+  const buckets = new Map();
+  for (const g of groups) {
+    for (const child of g.children) {
+      if (!child.isInstancedMesh) continue;
+      const key = sig(child.material) + '|' + child.geometry.uuid;
+      if (!buckets.has(key)) buckets.set(key, []);
+      buckets.get(key).push(child);
+    }
+  }
+  let before = 0, after = 0;
+  const m4 = new THREE.Matrix4(), col = new THREE.Color();
+  for (const list of buckets.values()) {
+    before += list.length;
+    if (list.length < 2) { after += 1; continue; }
+    const total = list.reduce((a, m) => a + m.count, 0);
+    const merged = new THREE.InstancedMesh(list[0].geometry, list[0].material, total);
+    const base = list[0].material.color;
+    let o = 0;
+    for (const m of list) {
+      const mc = m.material.color;
+      const rr = base.r > 1e-4 ? mc.r / base.r : 1;
+      const rg = base.g > 1e-4 ? mc.g / base.g : 1;
+      const rb = base.b > 1e-4 ? mc.b / base.b : 1;
+      for (let i = 0; i < m.count; i++) {
+        m.getMatrixAt(i, m4); merged.setMatrixAt(o, m4);
+        if (m.instanceColor) { m.getColorAt(i, col); col.setRGB(col.r * rr, col.g * rg, col.b * rb); }
+        else col.setRGB(rr, rg, rb);
+        merged.setColorAt(o, col);
+        o++;
+      }
+    }
+    merged.instanceMatrix.needsUpdate = true;
+    if (merged.instanceColor) merged.instanceColor.needsUpdate = true;
+    merged.castShadow = list[0].castShadow; merged.receiveShadow = list[0].receiveShadow;
+    merged.frustumCulled = false;
+    merged.name = list[0].name || 'merged';
+    const host = list[0].parent;
+    for (const m of list) { if (m.parent) m.parent.remove(m); }
+    host.add(merged);
+    after += 1;
+  }
+  return { before, after };
+}
+
+const mergeInfo = mergeTownInstances(TOWNS.map(t => t.group));
+window.__mergeInfo = mergeInfo;
 
 const scatter = buildScatter(1100, 99);
 scene.add(scatter.group);
@@ -389,7 +482,7 @@ function frame() {
     audio.update({ rpm, throttle: keys.gas ? 1 : 0, speed: sp, onRoad: roadDistance(p.x, p.z) < ROAD_HALF + 1.5 });
   }
   updateCamera(dt);
-  sun.position.set(hilux.group.position.x + sunDir.x * 200, hilux.group.position.y + sunDir.y * 200, hilux.group.position.z + sunDir.z * 200);
+  sun.position.set(hilux.group.position.x + sunDir.x * 160, hilux.group.position.y + sunDir.y * 160, hilux.group.position.z + sunDir.z * 160);
   sun.target.position.copy(hilux.group.position);
   sun.target.updateMatrixWorld();
   sky.position.copy(camera.position);
