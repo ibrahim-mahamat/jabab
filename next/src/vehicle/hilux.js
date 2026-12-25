@@ -519,6 +519,26 @@ export function buildHilux(RAPIER, world, start, tune = {}) {
     tm.position.set(0, -0.945, -0.203);
     tm.rotation.y = Math.PI;   // the model's nose points -z; ours points +z
     group.add(tm);
+    // cargo in the model's tray: two crates, a sack and a strap across them
+    {
+      const woodA = new THREE.MeshStandardMaterial({ color: 0x7a5c3a, roughness: 0.95, flatShading: true });
+      const woodB = new THREE.MeshStandardMaterial({ color: 0x63482b, roughness: 0.97, flatShading: true });
+      const sackM = new THREE.MeshStandardMaterial({ color: 0xa2916d, roughness: 1.0, flatShading: true });
+      const strapM = new THREE.MeshStandardMaterial({ color: 0x3f3a33, roughness: 0.98 });
+      const crate = (x, y, z, w, h, d, mat, rot) => {
+        const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+        m.position.set(x, y, z); m.rotation.y = rot || 0;
+        m.castShadow = true; m.receiveShadow = true; group.add(m); return m;
+      };
+      crate(-0.34, 0.52, -1.02, 0.68, 0.46, 0.70, woodA, 0.05);
+      crate(0.36, 0.49, -1.05, 0.60, 0.40, 0.62, woodB, -0.11);
+      crate(-0.30, 0.50, -1.76, 0.64, 0.42, 0.66, woodB, 0.17);
+      crate(0.38, 0.46, -1.80, 0.56, 0.34, 0.50, sackM, 0.31);
+      const st = new THREE.Mesh(new THREE.BoxGeometry(1.44, 0.05, 0.07), strapM);
+      st.position.set(0, 0.755, -1.40); st.castShadow = true; group.add(st);
+      const st2 = new THREE.Mesh(new THREE.BoxGeometry(1.40, 0.05, 0.07), strapM);
+      st2.position.set(0, 0.70, -0.92); st2.castShadow = true; group.add(st2);
+    }
     for (const m of legacyBody) m.visible = false;
     for (const w of wheels) w.visible = false;
     // our paint and dust over the model's own exterior map: the same dusty off-white the
