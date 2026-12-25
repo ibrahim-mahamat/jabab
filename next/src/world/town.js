@@ -2,7 +2,7 @@
 // in this build, and it is placed on the road rather than beside it.
 import * as THREE from 'three';
 import { MATS } from '../materials.js';
-import { roadPoints as trunkPoints, ROAD_HALF } from './road.js?v=20261225m';
+import { roadPoints as trunkPoints, ROAD_HALF } from './road.js?v=20261225n';
 import { heightAt } from './terrain.js';
 import { latitude } from './ground.js';
 import { rng, smoothstep } from './noise.js';
